@@ -259,27 +259,37 @@ export class HandController {
   }
 
   /**
+   * Let exactly one bot act. Returns false when it is hero's turn or the hand is
+   * over. The UI steps one bot at a time so the user can watch the table act in
+   * order, which is most of what makes a trainer feel like a table.
+   */
+  advanceOne(): boolean {
+    if (this.isComplete || this.heroToAct) return false
+    const seatIndex = this.state.actingSeat!
+    const profile = this.session.profileFor(seatIndex)
+    const mode = this.modesThisHand.get(seatIndex) ?? 'steady'
+    const decision = decideForSeat(this.state, seatIndex, profile, mode, this.rng)
+    this.botDecisions.push({ seat: seatIndex, decision })
+    const nodeId = this.state.nodeCounter
+    const applied = applyAction(this.state, decision.action)
+    // Observe with the node the bot actually faced, and the action the reducer
+    // normalised it to, so bet and raise cannot drift apart.
+    const record = applied.state.history[applied.state.history.length - 1]!
+    this.trackers.observe(seatIndex, record.action, decision.node, mode, nodeId)
+    this.state = applied.state
+    this.queued.push(...applied.events)
+    this.syncBoard()
+    return true
+  }
+
+  /**
    * Run bots until hero must act or the hand ends. Returns true when hero has a
    * decision waiting.
    */
   advance(maxSteps = 200): boolean {
     let steps = 0
-    while (!this.isComplete && !this.heroToAct) {
+    while (this.advanceOne()) {
       if (steps++ > maxSteps) throw new Error('hand failed to advance')
-      const seatIndex = this.state.actingSeat!
-      const profile = this.session.profileFor(seatIndex)
-      const mode = this.modesThisHand.get(seatIndex) ?? 'steady'
-      const decision = decideForSeat(this.state, seatIndex, profile, mode, this.rng)
-      this.botDecisions.push({ seat: seatIndex, decision })
-      const nodeId = this.state.nodeCounter
-      const applied = applyAction(this.state, decision.action)
-      // Observe with the node the bot actually faced, and the action the reducer
-      // normalised it to, so bet and raise cannot drift apart.
-      const record = applied.state.history[applied.state.history.length - 1]!
-      this.trackers.observe(seatIndex, record.action, decision.node, mode, nodeId)
-      this.state = applied.state
-      this.queued.push(...applied.events)
-      this.syncBoard()
     }
     return this.heroToAct
   }

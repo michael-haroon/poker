@@ -515,3 +515,55 @@ describe('the range tracker narrows the way Bayes says it should', () => {
     }
   })
 })
+
+describe('bots respond to the size of a re-raise', () => {
+  // A min-3-bet and a shove must not draw the same response. Without this the
+  // scorer cannot tell a good 3-bet size from a terrible one, and every sizing
+  // scores identically.
+  const continueRate = (p: ReturnType<typeof makeProfile>, currentBet: number, pot: number) => {
+    const facing = currentBet - 6
+    const node = preflopNode('EP', {
+      raisesBefore: 2,
+      currentBet,
+      facingBet: facing,
+      pot,
+      committed: 6,
+      minRaiseTo: currentBet * 2,
+      legal: {
+        canFold: true, canCheck: false, canCall: true, callAmount: facing,
+        canBet: false, canRaise: true, minRaiseTo: currentBet * 2, maxRaiseTo: 400, raiseIsAllin: false,
+      },
+    })
+    const ctx = makeContext(node, p, 'steady')
+    let cont = 0
+    for (let ci = 0; ci < NUM_COMBOS; ci++) {
+      const d = actionDistribution(ci, ctx)
+      cont += d.call + aggressionProb(d)
+    }
+    return cont / NUM_COMBOS
+  }
+
+  it('the continuing range shrinks as the 3-bet grows, for price-aware players', () => {
+    for (const a of ['TAG', 'LAG', 'TP'] as const) {
+      const p = makeProfile(a, 17, { spread: 0 })
+      const sizes: [number, number][] = [[18, 27], [40, 60], [120, 129], [260, 280]]
+      const rates = sizes.map(([cb, pot]) => continueRate(p, cb, pot))
+      for (let i = 1; i < rates.length; i++) {
+        expect(rates[i]!, `${a} at size ${sizes[i]![0]}`).toBeLessThanOrEqual(rates[i - 1]! + 1e-9)
+      }
+      // The effect has to be material, not a rounding artefact: a big 3-bet must
+      // cut the continuing range by a third or more.
+      expect(rates[2]!, `${a} should tighten sharply`).toBeLessThan(rates[0]! * 0.67)
+    }
+  })
+
+  it('a price-blind station barely notices the difference a reg reacts to', () => {
+    const shrink = (a: 'LP' | 'TAG') => {
+      const p = makeProfile(a, 17, { spread: 0 })
+      return continueRate(p, 120, 129) / continueRate(p, 18, 27)
+    }
+    // Closer to 1 means less price sensitivity.
+    expect(shrink('LP')).toBeGreaterThan(shrink('TAG'))
+    expect(shrink('LP')).toBeGreaterThan(0.8)
+  })
+})

@@ -167,6 +167,15 @@ function preflopDist(combo: ComboIndex, ctx: DecisionContext): ActionDist {
   const vpip = clamp01((aware * pf.vpip[node.posGroup] + (1 - aware) * flatVpip) * m.vpip)
   const pfr = clamp01((aware * pf.pfr[node.posGroup] + (1 - aware) * flatPfr) * m.pfr)
 
+  /**
+   * Price awareness. The amount to call as a share of the pot is the universal
+   * signal: it reads the same for a 3bb open and for a shove, and it is the
+   * quantity a live player actually feels. Without it, a min-3-bet and an
+   * all-in drew identical responses, which made every 3-bet size score the same.
+   */
+  const callRatio = node.facingBet / Math.max(node.bb, node.pot)
+  const priceFactor = 1 / (1 + pf.priceSensitivity * Math.max(0, callRatio - 0.3) * 2.2)
+
   // --- Facing a 3-bet or worse ---------------------------------------------
   if (node.raisesBefore >= 2) {
     // A player who opened with width `pfr` and folds X% to a 3-bet continues
@@ -174,7 +183,7 @@ function preflopDist(combo: ComboIndex, ctx: DecisionContext): ActionDist {
     // foldTo3Bet directly readable off the table, which is the point.
     const opened = Math.max(pfr, 0.02)
     const shrink = node.raisesBefore >= 3 ? 0.35 : 1
-    const continueWidth = opened * (1 - pf.foldTo3Bet) * shrink
+    const continueWidth = clamp01(opened * (1 - pf.foldTo3Bet) * shrink * priceFactor)
     const reraiseWidth = Math.min(continueWidth, pf.fourBet * m.reraise * shrink)
     const pReraise = inRange(rank, reraiseWidth, soft)
     const pContinue = Math.max(inRange(rank, continueWidth, soft), pReraise)
@@ -183,6 +192,7 @@ function preflopDist(combo: ComboIndex, ctx: DecisionContext): ActionDist {
         ? 'facing a 4-bet: only the very top continues'
         : `folds ${(pf.foldTo3Bet * 100) | 0}% to 3-bets`,
     )
+    if (priceFactor < 0.75) reasons.push('tightens further against a large re-raise')
     return {
       fold: clamp01(1 - pContinue),
       check: 0,
@@ -194,9 +204,6 @@ function preflopDist(combo: ComboIndex, ctx: DecisionContext): ActionDist {
 
   // --- Facing a single raise ------------------------------------------------
   if (node.raisesBefore === 1) {
-    const raiseToBb = node.currentBet / node.bb
-    // Price awareness: a station barely notices the size, a reg tightens sharply.
-    const priceFactor = 1 / (1 + pf.priceSensitivity * Math.max(0, raiseToBb / 3 - 1) * 0.5)
     const continueWidth = clamp01(pf.coldCall * priceFactor * m.vpip)
     let threeBetWidth = pf.threeBet * m.reraise
     if (node.callersAfterRaise > 0) threeBetWidth *= 1 + pf.squeeze
@@ -214,7 +221,9 @@ function preflopDist(combo: ComboIndex, ctx: DecisionContext): ActionDist {
       }
     }
     const pContinue = Math.max(inRange(rank, continueWidth, soft), pThreeBet)
-    if (priceFactor < 0.7) reasons.push(`tightens against a ${raiseToBb.toFixed(1)}bb raise`)
+    if (priceFactor < 0.7) {
+      reasons.push(`tightens against a raise this big relative to the pot`)
+    }
     return {
       fold: clamp01(1 - pContinue),
       check: 0,

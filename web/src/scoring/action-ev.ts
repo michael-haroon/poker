@@ -17,7 +17,7 @@
 import { analyseBoard } from '../engine/board'
 import type { Card } from '../engine/cards'
 import { equityMultiway, equityVsRange } from '../engine/equity'
-import { formatDollarsPrecise, toBb } from '../engine/money'
+import { formatDollars, formatDollarsPrecise, toBb } from '../engine/money'
 import { NUM_COMBOS, comboIndex } from '../engine/hand-classes'
 import type { ComboWeights } from '../engine/range'
 import { applyAction, legalActions } from '../engine/state/hand'
@@ -164,7 +164,7 @@ export function scoreDecision(
     const eq = equityAgainst(live.map((v) => v.range), true)
     actions.push({
       action: { type: 'call' },
-      label: `Call ${formatDollarsPrecise(toCall)}`,
+      label: `Call ${formatDollars(toCall)}`,
       ev: eq * (pot + toCall) - toCall,
       equity: eq,
       foldEquity: null,
@@ -182,7 +182,7 @@ export function scoreDecision(
       const verb = legal.canBet ? 'Bet' : 'Raise to'
       actions.push({
         action: { type: legal.canBet ? 'bet' : 'raise', to },
-        label: `${verb} ${formatDollarsPrecise(to)}`,
+        label: `${verb} ${formatDollars(to)}`,
         ev: ev.ev,
         equity: ev.equity,
         foldEquity: ev.foldEquity,

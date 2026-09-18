@@ -1,0 +1,113 @@
+@import 'tailwindcss';
+
+/*
+  The app is a reading instrument, not a casino. The page is a cool slate you
+  think on; the table is a darker well you watch through. Warmth lives in the
+  type, never in the background.
+
+  One colour rule, enforced everywhere: amber means knowledge about a person.
+  Tags, ranges, reads, observed counts. Nothing else is amber. Errors are the
+  only other colour on the page, so a correct decision gets no colour at all --
+  praise is silence, mistakes are marked.
+*/
+@theme {
+  --color-slate: #1e262b;
+  --color-slate-high: #27333a;
+  --color-slate-low: #171e22;
+  --color-well: #0e1518;
+  --color-well-lit: #162127;
+  --color-rail: #38474e;
+  --color-rail-soft: #2a373d;
+  --color-bone: #e8e4da;
+  --color-bone-dim: #9aa4a8;
+  --color-bone-faint: #647177;
+  --color-amber: #e0a526;
+  --color-amber-dim: #8a6a26;
+  --color-flag: #c9503f;
+  --color-flag-dim: #7e3a31;
+
+  /* Four-colour deck, muted so the table is not a fruit bowl. */
+  --color-suit-s: #dcd8ce;
+  --color-suit-h: #d0574b;
+  --color-suit-d: #4e86c4;
+  --color-suit-c: #5b9e6a;
+
+  --font-sans: 'Archivo Variable', 'Archivo', ui-sans-serif, system-ui, sans-serif;
+
+  --radius-plate: 3px;
+  --radius-control: 2px;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html,
+  body {
+    height: 100%;
+  }
+
+  body {
+    background-color: var(--color-slate);
+    color: var(--color-bone);
+    font-family: var(--font-sans);
+    /* Numbers are most of this interface. Keep them aligned everywhere. */
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Visible focus, always. */
+  :focus-visible {
+    outline: 2px solid var(--color-amber);
+    outline-offset: 2px;
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
+  }
+}
+
+@layer utilities {
+  /* Archivo's width axis carries the hierarchy: condensed for dense data,
+     normal for prose. One family, worked across its axes. */
+  .w-condensed {
+    font-stretch: 78%;
+  }
+  .w-semi {
+    font-stretch: 90%;
+  }
+  .w-normal {
+    font-stretch: 100%;
+  }
+
+  .tnum {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* The table well: a dark inset you look down into. */
+  .table-well {
+    background:
+      radial-gradient(120% 90% at 50% 42%, var(--color-well-lit) 0%, var(--color-well) 62%),
+      var(--color-well);
+    box-shadow:
+      inset 0 2px 24px rgb(0 0 0 / 0.55),
+      inset 0 0 0 1px rgb(56 71 78 / 0.5);
+  }
+
+  .hairline {
+    border-color: var(--color-rail-soft);
+  }
+
+  .grid-cols-13 {
+    grid-template-columns: repeat(13, minmax(0, 1fr));
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .motion-safe-only {
+      transition: none !important;
+      animation: none !important;
+    }
+  }
+}

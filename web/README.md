@@ -1,0 +1,119 @@
+# Reads — a player-type and range-reading trainer
+
+A poker trainer with the feel of a solver drill, aimed at the thing solvers do not
+teach: working out who you are playing against and what they are holding.
+
+Opponents are bots with hidden player types whose tendencies vary by street and
+position and who change gear over a session. You play hands, tag each opponent's
+type, assign them a range, and get scored on how much value your decisions gave
+up against their *actual* tendencies, how accurate your range reads were, how fast
+your type reads settled, and whether you noticed them changing gear.
+
+## Running it
+
+```bash
+pnpm install
+pnpm dev            # http://localhost:3000
+```
+
+Other commands:
+
+```bash
+pnpm test           # 198 unit tests
+pnpm build          # production build
+pnpm sim [hands]    # headless bot-vs-bot simulation, asserts archetype behaviour
+pnpm bench          # evaluator throughput, asserts 2M+ evals/sec
+pnpm build:data     # regenerate src/data/hand-ranking.json from the Python CSV
+SLOW=1 pnpm test    # adds the exhaustive 133,784,560-hand evaluator check
+```
+
+Everything runs in the browser. There is no server, no account, and no network
+call during play. Equity and scoring run in a Web Worker.
+
+## How it is put together
+
+```
+src/engine/    pure TypeScript poker engine: cards, evaluator, ranges, equity,
+               hand state machine. No React, no DOM, no Node APIs.
+src/bots/      player-type profiles, the five archetypes, gear shifting, the
+               decision function, and the range tracker
+src/scoring/   action EV, range accuracy, type identification, gear detection
+src/game/      session and hand orchestration
+src/worker/    equity and scoring off the main thread
+src/store/     Zustand stores for settings and runtime state
+src/db/        Dexie (IndexedDB) for logged opponents and session results
+src/app/       pages: /train, /stats, /notebook, /settings
+```
+
+### The one design decision everything rests on
+
+Bot decisions are **probability distributions over actions**, not actions:
+
+```ts
+actionDistribution(combo, node, profile, mode) -> ActionDist
+```
+
+It is pure, and depends only on public information plus the bot's own two cards.
+Three things fall out of that:
+
+- The controller **samples** from it to play, with a seeded RNG.
+- A villain's **true range at any node is exact Bayesian bookkeeping**: start with
+  every combo hero cannot see, and at each decision multiply each combo's weight
+  by `P(observed action | combo)`. No replay, no "would this hand have played this
+  way" guessing.
+- **Fold equity** for scoring comes from calling the same function on the node a
+  villain would face against hero's bet, combo by combo.
+
+If those three ever disagreed, every number the app shows would be fiction.
+Sharing one function is what prevents it.
+
+## What the numbers mean, and what they do not
+
+Action values are **showdown equity plus one street of fold equity**, measured
+against the villain's tracked range. They are an exploitative best response to
+that specific opponent, not a comparison against equilibrium.
+
+The model does **not** price future streets. It therefore slightly over-values
+calling with draws out of position and under-values position. A position
+adjustment stands in for this and can be turned off in settings; it is labelled as
+a heuristic wherever it is applied. River spots are essentially exact. Multiway
+numbers are Monte Carlo estimates that assume everyone who continues reaches
+showdown, and say so in the feedback panel.
+
+## Verification
+
+The engine is pinned rather than trusted:
+
+- The evaluator's category histogram is checked against the published
+  distribution over **all 133,784,560 seven-card hands** (`SLOW=1 pnpm test`).
+- Equity is checked against published all-in numbers (AKo vs 77 = 45.5%, AA vs
+  random = 85.3%, AQo vs KK = 28.4%, 87s vs AA = 22.5%) and against exact
+  enumeration of 2.1 billion showdowns per hand
+  (`scripts/verify-exact-equity.ts`).
+- The hand engine is fuzzed over 4,000 randomly played hands asserting exact chip
+  conservation, correct side-pot layering, and termination.
+- Bot frequencies are measured, not assumed: `pnpm sim` asserts each archetype's
+  realised VPIP and raise-first rates match its parameters, and that the five
+  types separate on the looseness and aggression axes. A unit test asserts the
+  realised frequency equals the parameter to within 0.5pp.
+- The river betting rule from the session review is reproduced exactly: pot $60,
+  bet $30, called 70% of the time, best hand 70% of the time when called gives
+  EV(bet) $55.80 against EV(check) $47.40.
+
+## Relationship to the Python research in this repo
+
+The archetype ranges are ported from `scripts/session_review_equities.py`, and
+`src/data/hand-ranking.json` is generated from
+`data/rigorous_ranking_with_percentiles.csv`. The Python engine remains the place
+for offline research.
+
+Two corrections found while porting:
+
+- The CSV used 12,000 trials per hand and is off by up to a point. Exact
+  enumeration gives 87s vs a random hand = **47.94%** (CSV says 47.0%) and 66 =
+  **63.28%** (CSV says 63.9%). Tests are pinned to the exact values.
+- Section 5 of `study/2026-09-14-session-review.md` states T6s has 29% equity
+  against a tight-passive check-raising range on K-7-2 rainbow. Against that same
+  48-combo range the true figure is **2.7%**, which is what the document's own
+  sentence "your T6s beats zero of them" implies. The 29% appears to be its
+  preflop number.
