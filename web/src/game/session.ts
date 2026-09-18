@@ -33,6 +33,9 @@ import {
 } from '../bots/modes'
 import type { Profile } from '../bots/profile'
 import { buildNode, type DecisionNode } from '../bots/node'
+import { positionOrder, type Position } from '../engine/positions'
+import { makeProfile } from '../bots/jitter'
+import type { Street } from '../engine/state/types'
 
 export interface SessionSeat {
   seatIndex: number
@@ -52,6 +55,18 @@ export interface SessionConfig {
   /** Show villain cards at showdown even when hero folded. Default true: watching
    * showdowns is the only labelled training data live poker gives you. */
   watchFoldedHands: boolean
+  /**
+   * Fix hero in one position to drill it, or let the button rotate normally.
+   * When fixed, the opponents rotate around hero instead, so the same seat is not
+   * always the same player.
+   */
+  heroPosition?: Position | 'rotate'
+  /**
+   * Skip straight to a later street. Preflop is then played out by a competent
+   * reference player on hero's behalf, and hands where hero would not have got
+   * there are redealt, so the spot is one a solid player actually reaches.
+   */
+  startStreet?: Street
 }
 
 export interface HeroDecision {
@@ -78,10 +93,15 @@ export interface HandRecord {
 export class Session {
   readonly config: SessionConfig
   readonly seats: SessionSeat[]
+  /** Hands dealt, including any discarded by a street drill. Seeds and mode timeline. */
   handNumber = 0
+  /** Hands that actually counted toward the session. */
+  handsPlayed = 0
   buttonSeat: number
   heroStack: number
   private rng: Rng
+  /** Plays hero's preflop when a drill starts on a later street. */
+  readonly heroStandIn: Profile
   readonly history: HandRecord[] = []
 
   constructor(config: SessionConfig, profiles: readonly Profile[]) {
@@ -108,8 +128,11 @@ export class Session {
         transitions: [],
       }
     })
-    // Start the button to hero's right so hero's first hand is on the button.
     this.buttonSeat = config.heroSeat
+    // A competent reference player stands in for hero when a drill starts on a
+    // later street, so the flop you are dropped onto is one a solid preflop player
+    // would actually have reached rather than an arbitrary runout.
+    this.heroStandIn = makeProfile('TAG', config.seed ^ 0x5a5a, { name: 'reference', id: 'hero-stand-in' })
   }
 
   get heroSeat(): number {
@@ -142,11 +165,35 @@ export class Session {
     }
   }
 
+  /**
+   * The button seat that puts hero in a given position.
+   *
+   * Positions run from one seat left of the button, so hero at seat H holds
+   * positionOrder[k] when button = H - 1 - k.
+   */
+  private buttonForHeroPosition(position: Position): number {
+    const n = this.config.config.seats
+    const order = positionOrder(n)
+    const k = order.indexOf(position)
+    if (k < 0) throw new Error(`position ${position} does not exist at a ${n}-handed table`)
+    return (this.config.heroSeat - 1 - k + 2 * n) % n
+  }
+
   startHand(): HandController {
     this.refresh()
     this.handNumber++
-    // Move the button one occupied seat to the left.
-    this.buttonSeat = (this.buttonSeat + 1) % this.config.config.seats
+
+    const fixed = this.config.heroPosition && this.config.heroPosition !== 'rotate'
+    if (fixed) {
+      this.buttonSeat = this.buttonForHeroPosition(this.config.heroPosition as Position)
+      // Hero stays put, so rotate the opponents around them. Otherwise the same
+      // player would sit in the same seat every hand and the drill would be one
+      // fixed configuration rather than one fixed position.
+      this.rotateOpponents()
+    } else {
+      this.buttonSeat = (this.buttonSeat + 1) % this.config.config.seats
+    }
+
     const seats: SeatSetup[] = this.seats.map((s) => ({
       playerId: this.isHero(s.seatIndex) ? 'hero' : s.profile.id,
       stack: s.stack,
@@ -154,6 +201,25 @@ export class Session {
     }))
     const seed = (this.config.seed * 1_000_003 + this.handNumber * 104_729) | 0
     return new HandController(this, seats, seed)
+  }
+
+  /**
+   * Shift every opponent one seat along, carrying their stack, mode and read
+   * history with them. The player you tagged stays the player you tagged; only
+   * where they are sitting changes.
+   */
+  private rotateOpponents(): void {
+    const others = this.seats.filter((s) => !this.isHero(s.seatIndex))
+    if (others.length < 2) return
+    const carried = others.map((s) => ({ profile: s.profile, stack: s.stack, modeState: s.modeState, transitions: s.transitions }))
+    for (let i = 0; i < others.length; i++) {
+      const from = carried[(i + 1) % carried.length]!
+      const seat = others[i]!
+      seat.profile = from.profile
+      seat.stack = from.stack
+      seat.modeState = from.modeState
+      seat.transitions = from.transitions
+    }
   }
 
   /** Fold the hand's outcome back into the session and step every bot's mode. */
@@ -185,6 +251,7 @@ export class Session {
       s.modeState = state
       if (transition) s.transitions.push(transition)
     }
+    this.handsPlayed++
     this.history.push(record)
   }
 }
@@ -292,6 +359,52 @@ export class HandController {
       if (steps++ > maxSteps) throw new Error('hand failed to advance')
     }
     return this.heroToAct
+  }
+
+  /**
+   * Play the hand forward to the drill's starting street, with a competent
+   * reference player making hero's decisions on the way.
+   *
+   * Returns false when hero did not arrive with a decision to make, because they
+   * folded, got all in, or the hand ended. The caller should discard the hand and
+   * deal again: the point of a flop drill is to be handed a flop, and screening
+   * for that is what makes the spot one a solid preflop player would have reached
+   * rather than an arbitrary runout.
+   */
+  fastForwardTo(target: Street): boolean {
+    const order: Street[] = ['preflop', 'flop', 'turn', 'river']
+    const want = order.indexOf(target)
+    if (want <= 0) return true
+
+    let guard = 0
+    while (!this.isComplete) {
+      if (guard++ > 400) return false
+      const reached = order.indexOf(this.state.street)
+      if (reached >= want) break
+      if (this.heroToAct) {
+        const decision = decideForSeat(
+          this.state,
+          this.session.heroSeat,
+          this.session.heroStandIn,
+          'steady',
+          this.rng,
+        )
+        this.heroAct(decision.action)
+      } else if (!this.advanceOne()) {
+        break
+      }
+    }
+
+    if (this.isComplete) return false
+    if (this.state.street !== target) return false
+    const hero = this.state.seats[this.session.heroSeat]!
+    if (hero.status !== 'active' || hero.stack <= 0) return false
+    // There must be someone left to play against.
+    const contenders = this.state.seats.filter((x) => x.status === 'active' || x.status === 'allin')
+    if (contenders.length < 2) return false
+    // Nothing the user did should be animated as if they had done it.
+    this.queued = []
+    return true
   }
 
   heroAct(action: Action): void {

@@ -58,29 +58,6 @@ export default function SettingsPage() {
           </div>
         </Row>
 
-        <Row
-          label="Your buy-in"
-          note="The session review's first recommendation: buy in for 100 big blinds or more."
-        >
-          <div className="flex items-center gap-3">
-            <input
-              type="range"
-              min={40}
-              max={300}
-              step={10}
-              value={s.heroBuyInBb}
-              onChange={(e) => s.set('heroBuyInBb', Number(e.target.value))}
-              className="h-1 w-48 cursor-pointer appearance-none rounded bg-rail-soft accent-amber"
-            />
-            <span className="tnum text-[13px] text-bone">
-              {s.heroBuyInBb}bb (${s.heroBuyInBb * s.bb})
-            </span>
-            {s.heroBuyInBb < 100 ? (
-              <span className="text-[11px] text-flag">Short stacking throws away your edge.</span>
-            ) : null}
-          </div>
-        </Row>
-
         <Row label="Straddle">
           <div className="flex gap-1.5">
             <Chip selected={s.straddle === null} onClick={() => s.set('straddle', null)}>

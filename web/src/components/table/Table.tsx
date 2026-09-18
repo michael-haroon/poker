@@ -8,6 +8,7 @@ import { money } from '../../lib/format'
 import { Seat, type SeatObservation } from './Seat'
 import type { Tag } from '../../scoring/type-id'
 import type { SeatView } from '../../store/game-store'
+import { gearLabel } from '../../scoring/coaching'
 
 export function Table({
   state,
@@ -15,6 +16,7 @@ export function Table({
   heroSeat,
   fourColour,
   tags,
+  revealTypes,
   observations,
   showObservations,
   flaggedSeats,
@@ -27,6 +29,8 @@ export function Table({
   heroSeat: number
   fourColour: boolean
   tags: Record<number, Tag[]>
+  /** Show each seat's true type and gear instead of your own tag. */
+  revealTypes: boolean
   observations: Record<number, SeatObservation>
   showObservations: boolean
   flaggedSeats: ReadonlySet<number>
@@ -99,6 +103,11 @@ export function Table({
               showCards={seat.isHero || revealAll || (showdown && wasShown(state, p.seatIndex))}
               fourColour={fourColour}
               tag={seatTags.length > 0 ? seatTags[seatTags.length - 1]! : null}
+              revealed={
+                revealTypes && view.archetype
+                  ? { archetype: view.archetype, gear: view.gear ? gearLabel(view.gear) : null }
+                  : null
+              }
               observation={observations[p.seatIndex] ?? null}
               showObservation={showObservations && !seat.isHero}
               shiftFlagged={flaggedSeats.has(p.seatIndex)}

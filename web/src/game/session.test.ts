@@ -196,3 +196,169 @@ describe('gear shifting over a session', () => {
     expect(s.seats.flatMap((x) => x.transitions)).toHaveLength(0)
   })
 })
+
+describe('drilling one position', () => {
+  function fixedSession(position: 'CO' | 'BB' | 'UTG' | 'BTN', seed = 5) {
+    return new Session(
+      {
+        config: CONFIG,
+        heroSeat: 0,
+        heroBuyIn: 400,
+        gearFrequency: 'off',
+        seed,
+        watchFoldedHands: true,
+        heroPosition: position,
+      },
+      makeLineup(DEFAULT_LINEUP, seed),
+    )
+  }
+
+  const playOut = (c: ReturnType<Session['startHand']>) => {
+    while (!c.isComplete) {
+      if (c.advance()) {
+        const l = legalActions(c.state)
+        c.heroAct(l.canCheck ? check() : l.callAmount <= 20 ? call() : fold())
+      }
+    }
+    return c
+  }
+
+  for (const position of ['CO', 'BB', 'UTG', 'BTN'] as const) {
+    it(`keeps hero in the ${position} every hand`, () => {
+      const s = fixedSession(position)
+      for (let i = 0; i < 25; i++) {
+        const c = s.startHand()
+        expect(c.state.seats[0]!.position).toBe(position)
+        s.finishHand(playOut(c).toRecord())
+      }
+    })
+  }
+
+  it('rotates the opponents so the same seat is not always the same player', () => {
+    const s = fixedSession('CO')
+    const namesBySeat: string[][] = []
+    for (let i = 0; i < 6; i++) {
+      const c = s.startHand()
+      namesBySeat.push(s.seats.filter((x) => x.seatIndex !== 0).map((x) => x.profile.name))
+      s.finishHand(playOut(c).toRecord())
+    }
+    // Seat 1 sees more than one opponent over six hands.
+    expect(new Set(namesBySeat.map((row) => row[0]!)).size).toBeGreaterThan(1)
+    // Nobody is duplicated or lost in the rotation.
+    for (const row of namesBySeat) expect(new Set(row).size).toBe(row.length)
+  })
+
+  it('carries each opponent their own stack and read history as they move', () => {
+    const s = fixedSession('BTN')
+    const before = new Map(
+      s.seats.filter((x) => x.seatIndex !== 0).map((x) => [x.profile.id, x.stack] as const),
+    )
+    const c = s.startHand()
+    s.finishHand(playOut(c).toRecord())
+    // Every profile still exists exactly once, with a stack that is its own.
+    const ids = s.seats.filter((x) => x.seatIndex !== 0).map((x) => x.profile.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    for (const id of ids) expect(before.has(id)).toBe(true)
+  })
+
+  it('still rotates the button when no position is fixed', () => {
+    const s = newSession(9)
+    const buttons: number[] = []
+    for (let i = 0; i < 5; i++) {
+      const c = s.startHand()
+      buttons.push(c.state.buttonSeat)
+      s.finishHand(playOut(c).toRecord())
+    }
+    expect(new Set(buttons).size).toBe(5)
+  })
+})
+
+describe('starting on a later street', () => {
+  function streetSession(seed = 17) {
+    return new Session(
+      { config: CONFIG, heroSeat: 0, heroBuyIn: 400, gearFrequency: 'off', seed, watchFoldedHands: true },
+      makeLineup(DEFAULT_LINEUP, seed),
+    )
+  }
+
+  for (const street of ['flop', 'turn', 'river'] as const) {
+    it(`hands hero a ${street} with a decision to make`, () => {
+      const s = streetSession()
+      let found = 0
+      for (let attempt = 0; attempt < 200 && found < 5; attempt++) {
+        const c = s.startHand()
+        if (!c.fastForwardTo(street)) continue
+        found++
+        expect(c.state.street).toBe(street)
+        expect(c.state.board).toHaveLength(street === 'flop' ? 3 : street === 'turn' ? 4 : 5)
+        // Hero is still in the hand with chips behind.
+        const hero = c.state.seats[0]!
+        expect(hero.status).toBe('active')
+        expect(hero.stack).toBeGreaterThan(0)
+        // And there is someone to play against.
+        const contenders = c.state.seats.filter((x) => x.status === 'active' || x.status === 'allin')
+        expect(contenders.length).toBeGreaterThanOrEqual(2)
+        s.finishHand(c.toRecord())
+      }
+      expect(found).toBe(5)
+    })
+  }
+
+  it('is a no-op when the drill starts preflop', () => {
+    const s = streetSession()
+    const c = s.startHand()
+    expect(c.fastForwardTo('preflop')).toBe(true)
+    expect(c.state.street).toBe('preflop')
+    expect(c.state.board).toHaveLength(0)
+  })
+
+  it('tracks villain ranges through the auto-played preflop', () => {
+    const s = streetSession(23)
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const c = s.startHand()
+      if (!c.fastForwardTo('turn')) continue
+      for (const villain of c.villainModels()) {
+        const tracker = c.trackers.get(villain.seatIndex)!
+        // Their preflop actions were observed, so the range has narrowed.
+        expect(tracker.snapshots.length).toBeGreaterThan(1)
+        expect(tracker.comboCount).toBeGreaterThan(0)
+        expect(tracker.comboCount).toBeLessThan(1225)
+      }
+      return
+    }
+    throw new Error('no hand reached the turn in 200 tries')
+  })
+
+  it('conserves chips through the fast-forward', () => {
+    const s = streetSession(31)
+    for (let attempt = 0; attempt < 120; attempt++) {
+      const c = s.startHand()
+      const before = totalChips(c.state)
+      const ok = c.fastForwardTo('flop')
+      expect(totalChips(c.state)).toBe(before)
+      if (ok) return
+    }
+  })
+
+  it('only counts hands that were actually played', () => {
+    const s = streetSession(41)
+    let discarded = 0
+    for (let i = 0; i < 40; i++) {
+      let c = s.startHand()
+      while (!c.fastForwardTo('river')) {
+        discarded++
+        c = s.startHand()
+      }
+      const l = legalActions(c.state)
+      if (c.heroToAct) c.heroAct(l.canCheck ? check() : fold())
+      while (!c.isComplete) {
+        if (c.advance()) c.heroAct(legalActions(c.state).canCheck ? check() : fold())
+      }
+      s.finishHand(c.toRecord())
+    }
+    expect(s.handsPlayed).toBe(40)
+    // Discarded deals advance the deal counter but never the played count.
+    expect(discarded).toBeGreaterThan(0)
+    expect(s.handNumber).toBe(40 + discarded)
+  })
+})

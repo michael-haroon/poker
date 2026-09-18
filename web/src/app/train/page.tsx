@@ -12,8 +12,12 @@ import { HandHistory } from '../../components/history/HandHistory'
 import { useGame } from '../../store/game-store'
 import { useSettings, SPEED_DELAY, type Speed } from '../../store/settings-store'
 import type { SeatObservation } from '../../components/table/Seat'
+import { ARCHETYPE_BLURB, ARCHETYPE_LABELS, type Archetype } from '../../bots/profile'
+import { MODE_LABELS as MODE_LABELS_BOTS, type Mode } from '../../bots/modes'
+import type { SeatView } from '../../store/game-store'
 import { signedMoney, money, signedBb } from '../../lib/format'
 import { dequantiseRange } from '../../engine/range'
+import { coachingFor, type Coaching } from '../../scoring/coaching'
 
 type RailTab = 'read' | 'range' | 'hand'
 
@@ -56,6 +60,10 @@ export default function TrainPage() {
   const controller = game.controller
   const tracker = focusSeat !== null ? controller?.trackers.get(focusSeat) : undefined
   const handComplete = game.phase === 'handComplete'
+  // In the play-known drill the types are given, so the identification panels have
+  // nothing to do and the feedback can name the opponent's type out loud.
+  const typesRevealed = settings.mode === 'playKnown'
+  const coaching = typesRevealed ? coachingForFeedback(game, state) : null
 
   // Once the hand is over the true range can be shown behind the user's read.
   const truthRange =
@@ -64,7 +72,9 @@ export default function TrainPage() {
   return (
     <main className="flex min-h-screen flex-col">
       <header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-rail-soft px-4 py-2.5">
-        <h1 className="text-[15px] font-semibold tracking-tight text-bone">Reads</h1>
+        <Link href="/" className="text-[15px] font-semibold tracking-tight text-bone hover:text-white">
+          Reads
+        </Link>
 
         <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
           <HeaderStat label="hand" value={String(game.session.handNumber)} />
@@ -129,6 +139,7 @@ export default function TrainPage() {
               heroSeat={heroSeat}
               fourColour={settings.fourColourDeck}
               tags={game.tags}
+              revealTypes={typesRevealed}
               observations={observations}
               showObservations
               flaggedSeats={flaggedSeats}
@@ -148,6 +159,7 @@ export default function TrainPage() {
                   key={game.feedback.at}
                   scored={game.feedback.scored}
                   bb={bb}
+                  coaching={coaching}
                   onDismiss={game.dismissFeedback}
                 />
               ) : game.feedback?.kind === 'range' && game.feedback.accuracy ? (
@@ -190,12 +202,16 @@ export default function TrainPage() {
 
         <aside className="flex w-full shrink-0 flex-col border-t border-rail-soft lg:w-[340px] lg:border-t-0 lg:border-l">
           <nav className="flex border-b border-rail-soft">
-            {(
-              [
-                ['read', 'Read'],
-                ['range', 'Range'],
-                ['hand', 'Hand'],
-              ] as const
+            {(typesRevealed
+              ? ([
+                  ['read', 'Opponent'],
+                  ['hand', 'Hand'],
+                ] as const)
+              : ([
+                  ['read', 'Read'],
+                  ['range', 'Range'],
+                  ['hand', 'Hand'],
+                ] as const)
             ).map(([key, label]) => (
               <button
                 key={key}
@@ -213,7 +229,22 @@ export default function TrainPage() {
           </nav>
 
           <div className="flex-1 overflow-y-auto p-3">
-            {tab === 'read' ? (
+            {tab === 'read' && typesRevealed ? (
+              focusSeat !== null && focusView?.archetype ? (
+                <OpponentBriefing
+                  name={focusView.name}
+                  archetype={focusView.archetype}
+                  gear={focusView.gear}
+                  observation={observations[focusSeat] ?? null}
+                />
+              ) : (
+                <KnownOpponentList
+                  seatViews={game.seatViews}
+                  heroSeat={heroSeat}
+                  onPick={(s) => game.setFocusSeat(s)}
+                />
+              )
+            ) : tab === 'read' ? (
               focusSeat !== null && focusView ? (
                 <Dossier
                   seatIndex={focusSeat}
@@ -244,7 +275,7 @@ export default function TrainPage() {
                   onPick={(s) => game.setFocusSeat(s)}
                 />
               )
-            ) : tab === 'range' ? (
+            ) : tab === 'range' && !typesRevealed ? (
               focusSeat !== null && focusView && tracker ? (
                 <RangePanel
                   value={game.paintedRange}
@@ -271,6 +302,158 @@ export default function TrainPage() {
       </div>
     </main>
   )
+}
+
+/** What you are up against, stated plainly, because working it out is not the drill. */
+function OpponentBriefing({
+  name,
+  archetype,
+  gear,
+  observation,
+}: {
+  name: string
+  archetype: Archetype
+  gear: Mode | null
+  observation: SeatObservation | null
+}) {
+  return (
+    <div className="flex flex-col gap-3">
+      <div>
+        <h2 className="text-[15px] font-semibold text-bone">{name}</h2>
+        <p className="mt-0.5 text-[13px] text-amber">{ARCHETYPE_LABELS[archetype]}</p>
+        {gear && gear !== 'steady' ? (
+          <p className="mt-0.5 text-[12px] text-amber">
+            Right now: {MODE_LABELS_BOTS[gear].toLowerCase()}
+          </p>
+        ) : null}
+      </div>
+
+      <p className="text-[12px] text-bone-dim">{ARCHETYPE_BLURB[archetype]}</p>
+
+      <div>
+        <div className="mb-1 text-[12px] font-medium text-bone">How to play them</div>
+        <ul className="flex flex-col gap-1.5">
+          {PLAYBOOK[archetype].map((line, i) => (
+            <li key={i} className="text-[12px] text-bone-dim">
+              {line}
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      {observation && observation.handsSeen >= 4 ? (
+        <p className="w-condensed tnum border-t border-rail-soft pt-2 text-[11px] text-bone-faint">
+          you have seen them play {observation.entered} of {observation.handsSeen} hands,
+          raising {observation.raised}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+/** The adjustments from section 8 of the session review, one type at a time. */
+const PLAYBOOK: Readonly<Record<Archetype, string[]>> = {
+  LP: [
+    'Value bet relentlessly. Three streets with top pair, and bet the river.',
+    'Never bluff. They do not fold, so a bluff is a donation.',
+    'Isolate them before the flop with a wide range and a larger size than standard.',
+    'Do not slow-play. There is nothing to disguise against someone who pays anyway.',
+    'When they raise, fold. Rare aggression from a passive player is the most reliable signal at the table.',
+  ],
+  MANIAC: [
+    'Widen what you call and 3-bet with. Their range is trash and yours does not have to be.',
+    'Let them bet into you and call down lighter than feels comfortable.',
+    'Value bet, do not bluff. Get big pairs and ace-king in against them happily.',
+    'Expect a sawtooth graph. That is what a large edge at high variance looks like.',
+  ],
+  LAG: [
+    'The one type to genuinely fold more against.',
+    'Play them in position and 3-bet rather than call.',
+    'Do not bluff-catch light on rivers; they size purposefully.',
+    'Mostly, do not fight them while there is a station at the table.',
+  ],
+  TP: [
+    'Attack their blinds and bet at them often. The money is in the pots they surrender.',
+    'Fold the moment they show aggression. They have it. They always have it.',
+    'Do not pay off the one big pot where they finally wake up.',
+  ],
+  TAG: [
+    'Avoid. Do not build big pots without a hand.',
+    'Do not try to run bluffs without a specific read.',
+    'There is no reason to contest pots with a competent player while a station sits three seats over.',
+  ],
+}
+
+/** Seat list for the play-known drill: types on show, nothing to deduce. */
+function KnownOpponentList({
+  seatViews,
+  heroSeat,
+  onPick,
+}: {
+  seatViews: readonly SeatView[]
+  heroSeat: number
+  onPick: (seat: number) => void
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-[12px] text-bone-dim">
+        Everyone is labelled. Pick someone to see how to play against them.
+      </p>
+      <ul className="flex flex-col gap-1">
+        {seatViews
+          .filter((v) => v.seatIndex !== heroSeat && v.archetype)
+          .map((v) => (
+            <li key={v.seatIndex}>
+              <button
+                type="button"
+                onClick={() => onPick(v.seatIndex)}
+                className="flex w-full items-baseline gap-2 rounded-[var(--radius-control)] border border-rail-soft px-2 py-1.5 text-left transition-colors hover:border-rail"
+              >
+                <span className="w-condensed flex-1 truncate text-[12px] text-bone">{v.name}</span>
+                <span className="w-condensed text-[11px] text-amber">
+                  {ARCHETYPE_LABELS[v.archetype!]}
+                </span>
+                {v.gear && v.gear !== 'steady' ? (
+                  <span className="w-condensed text-[10px] text-amber/70">
+                    {MODE_LABELS_BOTS[v.gear].toLowerCase()}
+                  </span>
+                ) : null}
+              </button>
+            </li>
+          ))}
+      </ul>
+    </div>
+  )
+}
+
+/** Build the coaching line for the decision hero just made. */
+function coachingForFeedback(
+  game: ReturnType<typeof useGame.getState>,
+  state: ReturnType<typeof useGame.getState>['state'],
+): Coaching | null {
+  const scored = game.feedback?.scored
+  if (!scored || !scored.chosen || !state || !game.session) return null
+  // Coach against the biggest villain still in the pot: the one whose read matters.
+  const seat = scored.villains[0]
+  if (seat === undefined) return null
+  const view = game.seatViews[seat]
+  const sessionSeat = game.session.seats[seat]
+  if (!view?.archetype || !sessionSeat) return null
+  const lastVillainAction = [...state.history]
+    .reverse()
+    .find((h) => h.seat === seat && h.street === state.street)
+  return coachingFor({
+    archetype: view.archetype,
+    mode: sessionSeat.modeState.mode,
+    grade: scored.grade,
+    villainName: view.name,
+    chosen: scored.chosen.action,
+    best: scored.best.action,
+    street: state.street,
+    villainWasAggressive:
+      lastVillainAction?.action.type === 'bet' || lastVillainAction?.action.type === 'raise',
+    equity: scored.chosen.equity,
+  })
 }
 
 /**

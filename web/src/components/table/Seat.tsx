@@ -3,7 +3,7 @@
 import { motion } from 'motion/react'
 import type { SeatState } from '../../engine/state/types'
 import { POSITION_LABELS, POSITION_NAMES } from '../../engine/positions'
-import { ARCHETYPE_SHORT, type Archetype } from '../../bots/profile'
+import { ARCHETYPE_LABELS, ARCHETYPE_SHORT, type Archetype } from '../../bots/profile'
 import { CardBack, CardRow } from '../ui/PlayingCard'
 import { BetStack } from '../ui/Chip'
 import { money } from '../../lib/format'
@@ -26,6 +26,7 @@ export function Seat({
   showCards,
   fourColour,
   tag,
+  revealed,
   observation,
   showObservation,
   shiftFlagged,
@@ -39,6 +40,11 @@ export function Seat({
   showCards: boolean
   fourColour: boolean
   tag: Tag | null
+  /**
+   * The seat's true type and gear, given rather than deduced. Set only in the
+   * play-known drill, where identifying is not the exercise.
+   */
+  revealed: { archetype: Archetype; gear: string | null } | null
   observation: SeatObservation | null
   showObservation: boolean
   shiftFlagged: boolean
@@ -98,7 +104,14 @@ export function Seat({
           <span className="w-condensed tnum text-[13px] font-medium text-bone">
             {seat.status === 'allin' ? 'all in' : money(seat.stack)}
           </span>
-          {tag ? (
+          {revealed ? (
+            <span
+              title={ARCHETYPE_LABELS[revealed.archetype]}
+              className="w-condensed rounded-[1px] bg-amber-dim/35 px-1 text-[10px] font-semibold text-amber"
+            >
+              {ARCHETYPE_SHORT[revealed.archetype]}
+            </span>
+          ) : tag ? (
             <span className="w-condensed rounded-[1px] bg-amber-dim/35 px-1 text-[10px] font-semibold text-amber">
               {ARCHETYPE_SHORT[tag.archetype]}
             </span>
@@ -106,6 +119,14 @@ export function Seat({
             <span className="w-condensed text-[10px] text-bone-faint">?</span>
           ) : null}
         </div>
+
+        {/* A gear change is the thing you would have to spot for yourself in the
+            full exercise, so when types are given this is given too. */}
+        {revealed?.gear ? (
+          <div className="mt-1 border-t border-amber-dim/40 pt-1">
+            <span className="w-condensed text-[10px] text-amber">{revealed.gear}</span>
+          </div>
+        ) : null}
 
         {/* What you have actually observed, which is all a real read is built on. */}
         {showObservation && observation && observation.handsSeen >= 4 ? (

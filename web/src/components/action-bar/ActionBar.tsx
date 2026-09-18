@@ -112,7 +112,8 @@ export function ActionBar({
                     : 'border-rail-soft text-bone-dim hover:border-rail hover:text-bone'
                 }`}
               >
-                <span className="text-bone-faint">{i + 1}</span> {p.label} {money(p.to)}
+                <span aria-hidden="true" className="text-bone-faint">{i + 1}</span> {p.label}{' '}
+                {money(p.to)}
               </button>
             ))}
           </div>
@@ -195,6 +196,9 @@ function ActionButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
+      // The hint is a visual affordance, not part of the button's name: without
+      // this a screen reader announces "Raise R" instead of "Raise".
+      aria-keyshortcuts={shortcut}
       className={`group flex min-w-[112px] items-center justify-center gap-2 rounded-[var(--radius-control)] border px-4 py-2.5 text-[15px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
         emphasis
           ? 'border-bone-faint bg-bone text-slate hover:bg-white'
@@ -204,6 +208,7 @@ function ActionButton({
       <span>{children}</span>
       {shortcut ? (
         <span
+          aria-hidden="true"
           className={`w-condensed text-[10px] ${emphasis ? 'text-slate/55' : 'text-bone-faint'}`}
         >
           {shortcut}

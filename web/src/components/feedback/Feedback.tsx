@@ -6,6 +6,7 @@ import type { ScoredDecision } from '../../scoring/action-ev'
 import type { RangeAccuracy } from '../../scoring/range-accuracy'
 import { GRADE_LABELS, type Grade } from '../../scoring/grades'
 import { preciseMoney, signedBb, percent, combos as comboLabel } from '../../lib/format'
+import type { Coaching } from '../../scoring/coaching'
 
 /**
  * Feedback after a decision.
@@ -25,10 +26,13 @@ const GRADE_STYLE: Record<Grade, { text: string; border: string }> = {
 export function ActionFeedback({
   scored,
   bb,
+  coaching,
   onDismiss,
 }: {
   scored: ScoredDecision
   bb: number
+  /** The principle to adjust, shown only when the opponent's type is on the table. */
+  coaching: Coaching | null
   onDismiss: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -77,6 +81,13 @@ export function ActionFeedback({
           {open ? 'Hide detail' : 'Show every option'}
         </button>
       </div>
+
+      {coaching ? (
+        <div className="mt-1.5 border-t border-rail-soft/60 pt-1.5">
+          <span className="text-[12px] font-medium text-amber">{coaching.headline}</span>
+          <p className="mt-0.5 max-w-[86ch] text-[11px] text-bone-dim">{coaching.detail}</p>
+        </div>
+      ) : null}
 
       <AnimatePresence>
         {open ? (

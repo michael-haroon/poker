@@ -43,8 +43,22 @@ export interface SeatView {
   seatIndex: number
   name: string
   isHero: boolean
+  /** The seat's true type. Only shown to the user in the play-known drill. */
   archetype: Archetype | null
+  /** The gear they are currently in, also revealed only in the play-known drill. */
+  gear: Mode | null
   profileId: string | null
+}
+
+function buildSeatViews(session: Session): SeatView[] {
+  return session.seats.map((s) => ({
+    seatIndex: s.seatIndex,
+    name: session.isHero(s.seatIndex) ? 'You' : s.profile.name,
+    isHero: session.isHero(s.seatIndex),
+    archetype: session.isHero(s.seatIndex) ? null : s.profile.archetype,
+    gear: session.isHero(s.seatIndex) ? null : s.modeState.mode,
+    profileId: session.isHero(s.seatIndex) ? null : s.profile.id,
+  }))
 }
 
 interface GameStore {
@@ -150,7 +164,13 @@ export const useGame = create<GameStore>((set, get) => ({
     while (profiles.length < wanted) {
       profiles.push(makeProfile('LP', settings.seed + profiles.length * 977, { id: `fill-${profiles.length}` }))
     }
-    profiles = profiles.slice(0, wanted)
+    profiles = profiles.slice(0, wanted).map((p) => ({
+      ...p,
+      // Keep each profile's own variation around the table's depth, so two seats
+      // are still not identical, but the table plays at the depth you asked for.
+      buyInBb: Math.max(20, Math.round(settings.stackDepthBb * (0.75 + 0.5 * ((p.avatarSeed % 100) / 100)))),
+      topUpBelowBb: p.topUpBelowBb === null ? null : Math.round(settings.stackDepthBb * 0.6),
+    }))
 
     const sessionConfig: SessionConfig = {
       config: {
@@ -162,10 +182,12 @@ export const useGame = create<GameStore>((set, get) => ({
         maxBuyIn: settings.bb * 500,
       },
       heroSeat: 0,
-      heroBuyIn: Math.round(settings.heroBuyInBb * settings.bb),
+      heroBuyIn: Math.round(settings.stackDepthBb * settings.bb),
       gearFrequency: settings.gearFrequency,
       seed: settings.seed,
       watchFoldedHands: settings.watchFoldedHands,
+      heroPosition: settings.heroPosition,
+      startStreet: settings.startStreet,
     }
     const session = new Session(sessionConfig, profiles)
     sessionId = `s-${Date.now().toString(36)}`
@@ -173,19 +195,12 @@ export const useGame = create<GameStore>((set, get) => ({
     handEvLoss = 0
     handDecisions = 0
     handRangeF1 = []
-    const seatViews: SeatView[] = session.seats.map((s) => ({
-      seatIndex: s.seatIndex,
-      name: session.isHero(s.seatIndex) ? 'You' : s.profile.name,
-      isHero: session.isHero(s.seatIndex),
-      archetype: session.isHero(s.seatIndex) ? null : s.profile.archetype,
-      profileId: session.isHero(s.seatIndex) ? null : s.profile.id,
-    }))
     set({
       session,
       controller: null,
       state: null,
       phase: 'idle',
-      seatViews,
+      seatViews: buildSeatViews(session),
       tags: {},
       shiftFlags: [],
       feedback: null,
@@ -203,12 +218,30 @@ export const useGame = create<GameStore>((set, get) => ({
     if (!session) return
     clearTimer()
     try {
-      const controller = session.startHand()
+      const startStreet = useSettings.getState().startStreet
+      let controller = session.startHand()
+      if (startStreet !== 'preflop') {
+        // Deal until hero actually arrives on that street with something to decide.
+        // Discarded hands are not committed, so they leave no trace in the results.
+        let attempts = 0
+        while (!controller.fastForwardTo(startStreet)) {
+          if (++attempts > 120) {
+            set({
+              error: `Could not reach the ${startStreet} in 120 hands. Try a looser table or an earlier street.`,
+            })
+            return
+          }
+          controller = session.startHand()
+        }
+      }
       handEvLoss = 0
       handDecisions = 0
       handRangeF1 = []
       set({
         controller,
+        // Rebuilt every hand: when hero drills one position the opponents move
+        // around them, so a view cached at session start would name the wrong seats.
+        seatViews: buildSeatViews(session),
         state: controller.state,
         phase: 'botsActing',
         legal: null,
@@ -419,7 +452,7 @@ async function persist(stats: GameStore['stats']): Promise<void> {
   try {
     await appendHand({
       sessionId,
-      handNumber: session.handNumber,
+      handNumber: session.handsPlayed,
       heroNet: session.history.at(-1)?.heroNet ?? 0,
       evLossBb: handEvLoss,
       decisions: handDecisions,
