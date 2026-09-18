@@ -325,8 +325,14 @@ export function applyAction(state: HandState, action: Action): Applied {
     case 'raise': {
       const to = action.to
       if (to === undefined) throw new IllegalActionError('bet and raise need a target')
-      if (action.type === 'bet' && !legal.canBet) throw new IllegalActionError('cannot bet, there is a bet to raise')
-      if (action.type === 'raise' && !legal.canRaise) throw new IllegalActionError('cannot raise, nothing has been bet')
+      // 'bet' and 'raise' both mean "make my total for this street `to`". Which
+      // word applies is a function of whether anyone has bet yet, so normalise it
+      // here rather than making every caller track it. The history keeps the
+      // correct word so the hand reads naturally in the review panel.
+      if (!legal.canBet && !legal.canRaise) {
+        throw new IllegalActionError('cannot bet or raise here')
+      }
+      const kind: 'bet' | 'raise' = legal.canBet ? 'bet' : 'raise'
       if (to > legal.maxRaiseTo) throw new IllegalActionError(`cannot commit ${to}, max is ${legal.maxRaiseTo}`)
       const isShove = to === legal.maxRaiseTo
       if (to < legal.minRaiseTo && !isShove) {
@@ -334,6 +340,7 @@ export function applyAction(state: HandState, action: Action): Applied {
       }
       amount = to - s.committed
       isAllin = amount >= s.stack
+      normalised = { type: kind, to }
       next = commit(next, seat, amount, true)
       next = registerAggression(next, seat, to, state.currentBet)
       break
