@@ -16,7 +16,9 @@ import { posGroupOf, type PosGroup } from '../src/engine/positions'
 import { decideForSeat } from '../src/bots/play'
 import { makeProfile } from '../src/bots/jitter'
 import { summariseProfile, ARCHETYPE_LABELS, type Archetype, type Profile } from '../src/bots/profile'
-import { effectivePfr, effectiveVpip } from '../src/bots/decide'
+import { aggressionProb, effectivePfr, effectiveVpip } from '../src/bots/decide'
+import { cachedPercentileRank } from '../src/engine/ranking'
+import { classOfCombo, comboIndex } from '../src/engine/hand-classes'
 
 const HANDS = Number(process.argv[2] ?? 20_000)
 const CONFIG: TableConfig = { seats: 9, sb: 1, bb: 2, minBuyIn: 40, maxBuyIn: 500 }
@@ -29,6 +31,11 @@ interface Counters {
   unopenedOpportunities: Record<PosGroup, number>
   unopenedEntered: Record<PosGroup, number>
   unopenedRaised: Record<PosGroup, number>
+  /** Sum of the distribution's own P(raise) at those same nodes. */
+  unopenedRaiseProb: Record<PosGroup, number>
+  unopenedEnterProb: Record<PosGroup, number>
+  /** Sum of the acting hand's percentile rank, 0 = best. */
+  unopenedRankSum: Record<PosGroup, number>
   vpipHands: number
   pfrHands: number
   limpHands: number
@@ -53,6 +60,9 @@ const zero = (): Counters => ({
   unopenedOpportunities: zeroPos(),
   unopenedEntered: zeroPos(),
   unopenedRaised: zeroPos(),
+  unopenedRaiseProb: zeroPos(),
+  unopenedEnterProb: zeroPos(),
+  unopenedRankSum: zeroPos(),
   vpipHands: 0,
   pfrHands: 0,
   limpHands: 0,
@@ -120,6 +130,12 @@ for (let hand = 0; hand < HANDS; hand++) {
           c.unopenedEntered[node.posGroup]++
         }
         if (action.type === 'raise' || action.type === 'bet') c.unopenedRaised[node.posGroup]++
+        const agg = aggressionProb(dist)
+        c.unopenedRaiseProb[node.posGroup] += agg
+        c.unopenedEnterProb[node.posGroup] += agg + dist.call
+        c.unopenedRankSum[node.posGroup] += cachedPercentileRank({ bias: profile.preflop.handBias })[
+          classOfCombo(comboIndex(state.seats[seatIndex]!.holeCards![0], state.seats[seatIndex]!.holeCards![1]))
+        ]!
       }
       if (node.raisesBefore === 1) {
         c.threeBetOpportunities++
@@ -183,17 +199,52 @@ interface Failure {
   measured: number
   target: number
   tolerance: number
+  n: number
 }
 const failures: Failure[] = []
 
-function check(seat: number, what: string, measured: number, target: number, tolerance: number) {
+/**
+ * Three-sigma test rather than a fixed band.
+ *
+ * These rates are measured over a few hundred opportunities per cell, so the
+ * standard error is several points. A flat tolerance is simultaneously too tight
+ * at small sample sizes, where it fails at random, and too loose at large ones,
+ * where it lets real drift through. There are 45 cells, so a per-cell test that
+ * fails 15% of the time by chance would make the whole report meaningless.
+ *
+ * The floor keeps the test honest once the sample is large enough that three
+ * sigma would be smaller than the modelling precision we actually claim.
+ */
+function check(seat: number, what: string, measured: number, target: number, n: number) {
+  if (n <= 0) return
+  const se = Math.sqrt(Math.max(1e-6, target * (1 - target)) / n)
+  const tolerance = Math.max(0.02, 3 * se)
   if (Math.abs(measured - target) > tolerance) {
-    failures.push({ seat, what, measured, target, tolerance })
+    failures.push({ seat, what, measured, target, tolerance, n })
   }
 }
 
+/**
+ * Why the parameter check only runs in early position.
+ *
+ * Measuring "entry frequency in an unopened pot" late conditions on everyone
+ * before you folding, and folds are not independent of the cards: the players who
+ * folded were holding weak ones, so the strong cards are likelier to be among the
+ * hands still out, including yours. The BUNCHING block above measures it -- mean
+ * hand rank runs 0.499 under the gun and 0.477 in late position, where 0.5 is an
+ * average hand. So a late-position rate measured this way legitimately exceeds the
+ * unconditional parameter, by more for players whose raising range is wide enough
+ * for the shift to move a lot of hands across the boundary.
+ *
+ * The invariant that does hold everywhere is that sampled play matches the
+ * distribution the bot stated at that node, which is what the range tracker
+ * depends on. That is asserted for every cell. The parameter mapping itself is
+ * asserted unconditionally over all 1326 combos in src/bots/decide.test.ts.
+ */
+
 console.log('PREFLOP: entry frequency in a pot with no raises and no limpers')
 console.log('  measured/target, target = the effective width after positional flattening')
+console.log('  flagged only under the gun: later positions condition on folds, see BUNCHING')
 console.log('seat type    ' + (['EP', 'MP', 'LP', 'SB', 'BB'] as PosGroup[]).map((g) => g.padStart(14)).join(''))
 for (let i = 0; i < profiles.length; i++) {
   const p = profiles[i]!
@@ -203,8 +254,8 @@ for (let i = 0; i < profiles.length; i++) {
     const opp = c.unopenedOpportunities[g]
     const entered = opp === 0 ? 0 : c.unopenedEntered[g] / opp
     const target = effectiveVpip(p, g)
-    cells.push(`${(entered * 100).toFixed(0)}/${(target * 100).toFixed(0)}`.padStart(14))
-    if (opp > 250) check(i, `vpip ${g}`, entered, target, 0.05)
+    cells.push(`${(entered * 100).toFixed(0)}/${(target * 100).toFixed(0)} n=${opp}`.padStart(14))
+    if (opp >= 120 && g === 'EP') check(i, `vpip ${g}`, entered, target, opp)
   }
   console.log(`${String(i).padEnd(5)}${p.archetype.padEnd(8)}${cells.join('')}`)
 }
@@ -222,10 +273,64 @@ for (let i = 0; i < profiles.length; i++) {
     // band rather than a point: compare against the unopened-pot parameter with
     // a wider tolerance.
     const target = effectivePfr(p, g)
-    cells.push(`${(raised * 100).toFixed(0)}/${(target * 100).toFixed(0)}`.padStart(14))
-    if (opp > 250) check(i, `pfr ${g}`, raised, target, 0.06)
+    cells.push(`${(raised * 100).toFixed(0)}/${(target * 100).toFixed(0)} n=${opp}`.padStart(14))
+    if (opp >= 120 && g === 'EP') check(i, `pfr ${g}`, raised, target, opp)
   }
   console.log(`${String(i).padEnd(5)}${p.archetype.padEnd(8)}${cells.join('')}`)
+}
+
+console.log('\nBUNCHING: mean hand rank at unopened nodes (0.500 = an average hand)')
+console.log('  folds before you remove weak cards from the deck, so your own hand skews stronger')
+{
+  const totals: Record<PosGroup, { rank: number; n: number }> = {
+    EP: { rank: 0, n: 0 }, MP: { rank: 0, n: 0 }, LP: { rank: 0, n: 0 }, SB: { rank: 0, n: 0 }, BB: { rank: 0, n: 0 },
+  }
+  for (const c of counters) {
+    for (const g of ['EP', 'MP', 'LP', 'SB', 'BB'] as PosGroup[]) {
+      totals[g].rank += c.unopenedRankSum[g]
+      totals[g].n += c.unopenedOpportunities[g]
+    }
+  }
+  for (const g of ['EP', 'MP', 'LP', 'SB', 'BB'] as PosGroup[]) {
+    const t = totals[g]
+    if (t.n < 50) continue
+    console.log(`    ${g.padEnd(4)} mean rank ${(t.rank / t.n).toFixed(4)}  over ${t.n} spots`)
+  }
+}
+
+console.log('\nDIAGNOSTIC: measured rate vs the model\'s own mean P(raise) at the same nodes')
+console.log('  if these agree but both differ from the target, the parameter mapping is at fault')
+console.log('seat type    ' + (['EP', 'MP', 'LP', 'SB', 'BB'] as PosGroup[]).map((g) => g.padStart(18)).join(''))
+for (let i = 0; i < profiles.length; i++) {
+  const p = profiles[i]!
+  const c = counters[i]!
+  const cells: string[] = []
+  for (const g of ['EP', 'MP', 'LP', 'SB', 'BB'] as PosGroup[]) {
+    const opp = c.unopenedOpportunities[g]
+    if (opp < 60) { cells.push('-'.padStart(18)); continue }
+    const measured = (c.unopenedRaised[g] / opp) * 100
+    const stated = (c.unopenedRaiseProb[g] / opp) * 100
+    const target = effectivePfr(p, g) * 100
+    cells.push(`${measured.toFixed(0)}/${stated.toFixed(0)}/${target.toFixed(0)}`.padStart(18))
+  }
+  console.log(`${String(i).padEnd(5)}${p.archetype.padEnd(8)}${cells.join('')}`)
+}
+
+// Sampling fidelity: what the bots actually did must match what they said they
+// would do. If this drifts, every range the app reports is wrong, because the
+// tracker multiplies by exactly these probabilities.
+for (let i = 0; i < profiles.length; i++) {
+  const c = counters[i]!
+  for (const g of ['EP', 'MP', 'LP', 'SB', 'BB'] as PosGroup[]) {
+    const opp = c.unopenedOpportunities[g]
+    if (opp < 200) continue
+    const measured = c.unopenedRaised[g] / opp
+    const stated = c.unopenedRaiseProb[g] / opp
+    check(i, `sampled raise matches stated, ${g}`, measured, stated, opp)
+    const measuredEnter = c.unopenedEntered[g] / opp
+    const statedEnter = c.unopenedEnterProb[g] / opp
+    check(i, `sampled entry matches stated, ${g}`, measuredEnter, statedEnter, opp)
+  }
 }
 
 console.log('\nTABLE READ: what a player watching this table would write down')
@@ -379,7 +484,8 @@ if (failures.length > 0) {
   console.log(`\nFREQUENCY MISSES (${failures.length}):`)
   for (const f of failures.slice(0, 30)) {
     console.log(
-      `  seat ${f.seat} (${profiles[f.seat]!.archetype}) ${f.what}: measured ${(f.measured * 100).toFixed(1)}%, target ${(f.target * 100).toFixed(1)}%`,
+      `  seat ${f.seat} (${profiles[f.seat]!.archetype}) ${f.what}: measured ${(f.measured * 100).toFixed(1)}%, ` +
+        `target ${(f.target * 100).toFixed(1)}%, outside +/-${(f.tolerance * 100).toFixed(1)}pp over ${f.n} spots`,
     )
   }
 }

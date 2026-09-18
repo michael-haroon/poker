@@ -92,13 +92,39 @@ The engine is pinned rather than trusted:
   (`scripts/verify-exact-equity.ts`).
 - The hand engine is fuzzed over 4,000 randomly played hands asserting exact chip
   conservation, correct side-pot layering, and termination.
-- Bot frequencies are measured, not assumed: `pnpm sim` asserts each archetype's
-  realised VPIP and raise-first rates match its parameters, and that the five
-  types separate on the looseness and aggression axes. A unit test asserts the
-  realised frequency equals the parameter to within 0.5pp.
+- Bot frequencies are measured, not assumed: `pnpm sim` asserts that sampled play
+  matches the distribution each bot stated at that node (the invariant the range
+  tracker depends on), that under-the-gun rates match the profile's parameters,
+  and that the five types separate on the looseness and aggression axes. A unit
+  test asserts the realised frequency equals the parameter to within 0.5pp,
+  unconditionally over all 1326 combos.
 - The river betting rule from the session review is reproduced exactly: pot $60,
   bet $30, called 70% of the time, best hand 70% of the time when called gives
   EV(bet) $55.80 against EV(check) $47.40.
+
+### The bunching effect
+
+The simulator reproduces something worth knowing about, from first principles
+rather than by design. Measuring "how often do they enter an unopened pot" in late
+position conditions on everyone before folding, and folds are not independent of
+the cards: the players who folded held weak ones, so the strong cards are likelier
+to be among the hands still out, including yours.
+
+Mean hand rank at unopened nodes, where 0.500 is an average hand:
+
+| Position | Mean rank | Spots |
+| --- | --- | --- |
+| Under the gun | 0.4987 | 83,541 |
+| Middle | 0.4886 | 19,564 |
+| Late | 0.4774 | 6,407 |
+| Small blind | 0.4585 | 955 |
+
+So a late-position frequency measured that way legitimately runs above the
+unconditional parameter, by more for players whose raising range is wide enough
+for the shift to move a lot of hands across the boundary. It is why the parameter
+check runs under the gun only. It is also a reason to distrust any positional
+statistic quoted without saying what it conditioned on, including ones you
+calculate on yourself at the table.
 
 ## Relationship to the Python research in this repo
 
