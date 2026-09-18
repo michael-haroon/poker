@@ -27,7 +27,9 @@
   --color-flag-dim: #7e3a31;
 
   /* Four-colour deck, muted so the table is not a fruit bowl. */
-  --color-suit-s: #dcd8ce;
+  /* Ink, not bone: these sit on the light card face, where #dcd8ce measured
+     1.12:1 against it and was invisible. This is 11.8:1. */
+  --color-suit-s: #20282e;
   --color-suit-h: #d0574b;
   --color-suit-d: #4e86c4;
   --color-suit-c: #5b9e6a;
