@@ -74,23 +74,3 @@ export const POS_GROUP: Readonly<Record<Position, PosGroup>> = {
 }
 
 export const posGroupOf = (p: Position): PosGroup => POS_GROUP[p]
-
-/** Seats in acting order for a street, starting from `from`, wrapping around. */
-export function seatOrder(seats: number, from: number): number[] {
-  const out: number[] = []
-  for (let i = 0; i < seats; i++) out.push((from + i) % seats)
-  return out
-}
-
-/** How many seats act after this one preflop; a crude "how late am I" measure. */
-export const POSITION_RANK: Readonly<Record<Position, number>> = {
-  UTG: 0,
-  UTG1: 1,
-  UTG2: 2,
-  LJ: 3,
-  HJ: 4,
-  CO: 5,
-  BTN: 6,
-  SB: 7,
-  BB: 8,
-}

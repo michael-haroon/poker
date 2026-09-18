@@ -2,7 +2,7 @@
 
 import { motion } from 'motion/react'
 import type { SeatState } from '../../engine/state/types'
-import { POSITION_LABELS } from '../../engine/positions'
+import { POSITION_LABELS, POSITION_NAMES } from '../../engine/positions'
 import { ARCHETYPE_SHORT, type Archetype } from '../../bots/profile'
 import { CardBack, CardRow } from '../ui/PlayingCard'
 import { BetStack } from '../ui/Chip'
@@ -90,7 +90,9 @@ export function Seat({
       >
         <div className="flex items-baseline justify-between gap-1">
           <span className="w-condensed truncate text-[12px] font-semibold text-bone">{name}</span>
-          <span className="w-condensed text-[10px] text-bone-faint">{POSITION_LABELS[seat.position]}</span>
+          <span className="w-condensed text-[10px] text-bone-faint" title={POSITION_NAMES[seat.position]}>
+            {POSITION_LABELS[seat.position]}
+          </span>
         </div>
         <div className="mt-0.5 flex items-baseline justify-between gap-1">
           <span className="w-condensed tnum text-[13px] font-medium text-bone">

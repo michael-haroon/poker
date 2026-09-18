@@ -13,10 +13,6 @@ export interface Stakes {
   straddle?: number
 }
 
-export const STAKES_1_2: Stakes = { sb: 1, bb: 2 }
-export const STAKES_1_3: Stakes = { sb: 1, bb: 3 }
-export const STAKES_2_5: Stakes = { sb: 2, bb: 5 }
-
 export const formatDollars = (n: number): string =>
   n < 0 ? `-$${Math.abs(Math.round(n)).toLocaleString()}` : `$${Math.round(n).toLocaleString()}`
 
@@ -28,7 +24,6 @@ export const formatDollarsPrecise = (n: number): string => {
 }
 
 export const toBb = (amount: number, bb: number): number => amount / bb
-export const formatBb = (amount: number, bb: number): string => `${(amount / bb).toFixed(1)}bb`
 
 /**
  * Live players bet round numbers. Rounding bot sizings to plausible chip
@@ -83,24 +78,56 @@ export function presetTo(
   return Math.min(maxTo, roundToChips(currentBet + raiseBy))
 }
 
-/** Equity needed to call: bet / (pot + 2 x bet). */
-export function requiredEquity(pot: number, bet: number): number {
-  if (bet <= 0) return 0
-  return bet / (pot + 2 * bet)
+/**
+ * Equity you need to call profitably.
+ *
+ * `pot` is the total pot INCLUDING the bet you are facing, which is what
+ * HandState.pot always holds. Getting that convention wrong is an easy and
+ * expensive mistake: with $19 in the middle and $16 to call, the answer is 46%,
+ * and treating the $19 as if it excluded the bet gives 31%.
+ *
+ *   required = toCall / (pot + toCall)
+ *
+ * This is the same quantity as the textbook `B / (P + 2B)` where P excludes the
+ * bet, since pot = P + B.
+ */
+export function requiredEquity(pot: number, toCall: number): number {
+  if (toCall <= 0) return 0
+  return toCall / (pot + toCall)
 }
 
-/** Price expressed as odds against, e.g. 3 means 3:1. */
-export function potOdds(pot: number, bet: number): number {
-  if (bet <= 0) return Infinity
-  return (pot + bet) / bet
+/**
+ * The price as odds to one: 3 means you are getting 3 to 1. `pot` includes the
+ * bet you are facing, so this is simply what you stand to win over what it costs.
+ */
+export function potOdds(pot: number, toCall: number): number {
+  if (toCall <= 0) return Infinity
+  return pot / toCall
 }
 
-/** Rule of two and four: rough equity from a count of outs. */
-export function outsEquity(outs: number, cardsToCome: 1 | 2): number {
-  return cardsToCome === 1 ? Math.min(1, outs * 0.02) : Math.min(1, outs * 0.04)
+/** Chip denomination in play at a given size. */
+function chipStep(amount: number): number {
+  if (amount < 20) return 1
+  if (amount < 100) return 5
+  if (amount < 500) return 10
+  return 25
 }
 
-/** Standard live isolation sizing: about 5bb plus 2bb per limper. */
+/**
+ * Round up to the next chip. Isolation raises round up rather than to nearest,
+ * both because that is the playbook's wording and because the extra money is
+ * free against someone whose calling threshold barely responds to price.
+ */
+export function roundUpToChips(amount: number): number {
+  const step = chipStep(amount)
+  return Math.ceil(amount / step) * step
+}
+
+/**
+ * Standard live isolation sizing: about 5bb plus 2bb per limper, rounded up. At
+ * $1/$2 that is $14 against one limper and $25 against three, which matches the
+ * bands the session review recommends.
+ */
 export function isolationSize(bb: number, limpers: number): number {
-  return roundToChips(bb * (5 + 2 * limpers))
+  return roundUpToChips(bb * (5 + 2 * limpers))
 }

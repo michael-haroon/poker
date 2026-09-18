@@ -54,12 +54,3 @@ export function parseCards(s: string): Card[] {
   for (let i = 0; i < cleaned.length; i += 2) out.push(parseCard(cleaned.slice(i, i + 2)))
   return out
 }
-
-/** 52-bit set of cards as a pair of 32-bit ints is overkill; we use a boolean mask. */
-export type CardMask = Uint8Array // length 52, 1 = used
-
-export function maskOf(cards: Iterable<Card>): CardMask {
-  const m = new Uint8Array(NUM_CARDS)
-  for (const c of cards) m[c] = 1
-  return m
-}

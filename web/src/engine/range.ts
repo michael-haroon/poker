@@ -45,17 +45,6 @@ export function rangeFrom(spec: string | readonly string[], weight = 1): RangeWe
   return r
 }
 
-export function cloneRange(r: RangeWeights): RangeWeights {
-  return new Float32Array(r)
-}
-
-/** Union, taking the max weight per class. */
-export function unionRange(...ranges: RangeWeights[]): RangeWeights {
-  const out = emptyRange()
-  for (const r of ranges) for (let i = 0; i < NUM_CLASSES; i++) if (r[i]! > out[i]!) out[i] = r[i]!
-  return out
-}
-
 /** Blocker set as a 52-length flag array. */
 export type Blockers = Uint8Array
 
@@ -123,18 +112,6 @@ export function comboCount(cw: ComboWeights): number {
   return n
 }
 
-/** Unweighted count of combos with any weight at all. */
-export function nonZeroComboCount(cw: ComboWeights): number {
-  let n = 0
-  for (let i = 0; i < NUM_COMBOS; i++) if (cw[i]! > 0) n++
-  return n
-}
-
-/** Combo count of a class range, respecting blockers. */
-export function rangeComboCount(r: RangeWeights, blockers?: Blockers): number {
-  return comboCount(expandToCombos(r, blockers))
-}
-
 /**
  * Percentage of the villain's possible holdings that this range covers.
  * Denominator is the number of unblocked combos, not a flat 1326, so the number
@@ -170,15 +147,6 @@ export function normaliseToMax(cw: ComboWeights): ComboWeights {
   return out
 }
 
-/** Scale so the weights sum to 1 (a probability distribution over combos). */
-export function normaliseToSum(cw: ComboWeights): ComboWeights {
-  const total = comboCount(cw)
-  const out = new Float32Array(NUM_COMBOS)
-  if (total <= 0) return out
-  for (let i = 0; i < NUM_COMBOS; i++) out[i] = cw[i]! / total
-  return out
-}
-
 /** Quantise to bytes for compact persistence (169 bytes per node snapshot). */
 export function quantiseRange(r: RangeWeights): Uint8Array {
   const out = new Uint8Array(NUM_CLASSES)
@@ -197,13 +165,6 @@ export function rangeToNames(r: RangeWeights, threshold = 0.001): string[] {
   const out: string[] = []
   for (let i = 0; i < NUM_CLASSES; i++) if (r[i]! > threshold) out.push(CLASS_INFO[i]!.name)
   return out
-}
-
-/** Compact human readable summary, e.g. "168 combos (12.7%)". */
-export function describeRange(r: RangeWeights, blockers?: Blockers): string {
-  const cw = expandToCombos(r, blockers)
-  const n = comboCount(cw)
-  return `${n.toFixed(n % 1 === 0 ? 0 : 1)} combos (${percentOfDeck(cw, blockers).toFixed(1)}%)`
 }
 
 export type { ClassIndex, ComboIndex }

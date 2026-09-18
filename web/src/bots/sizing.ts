@@ -131,4 +131,3 @@ export const DONK_SHAPE: Readonly<Record<Bucket, number>> = {
   nuts: 1.4,
 }
 
-export const bucketStrength = (b: Bucket): number => BUCKET_STRENGTH[b]

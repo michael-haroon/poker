@@ -33,18 +33,6 @@ export const enum Category {
   StraightFlush = 8,
 }
 
-export const CATEGORY_NAMES: readonly string[] = [
-  'High Card',
-  'Pair',
-  'Two Pair',
-  'Three of a Kind',
-  'Straight',
-  'Flush',
-  'Full House',
-  'Four of a Kind',
-  'Straight Flush',
-]
-
 /**
  * STRAIGHT_TABLE[rankMask13] = (high rank index + 1) of the best straight, or 0.
  * The wheel (A2345) maps to 4 because its high card is the five (index 3).
@@ -244,7 +232,6 @@ export function evaluate(cards: ArrayLike<Card>): number {
 }
 
 export const categoryOf = (score: number): Category => (score >> 20) as Category
-export const categoryName = (score: number): string => CATEGORY_NAMES[score >> 20]!
 
 /** Human readable description, e.g. "Full House, kings full of nines". */
 export function describeScore(score: number): string {

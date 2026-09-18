@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import type { Action, HandState, LegalActions } from '../../engine/state/types'
-import { presetTo, type SizePreset } from '../../engine/money'
+import { isolationSize, potOdds, presetTo, requiredEquity, type SizePreset } from '../../engine/money'
 import { money, bb as bbLabel, percent } from '../../lib/format'
 import { seatAt } from '../../engine/state/types'
 
@@ -138,6 +138,19 @@ export function ActionBar({
           </ActionButton>
         ) : null}
 
+        {/* The price, on every decision. Naming it before you act is the cheapest
+            drill there is: thirty repetitions an hour and it becomes automatic. */}
+        {toCall > 0 ? (
+          <div className="flex flex-col justify-center pl-1">
+            <span className="w-condensed tnum text-[12px] text-bone">
+              you need {percent(requiredEquity(state.pot, toCall))}
+            </span>
+            <span className="w-condensed tnum text-[10px] text-bone-faint">
+              {potOdds(state.pot, toCall).toFixed(1)} to 1 on a {money(state.pot)} pot
+            </span>
+          </div>
+        ) : null}
+
         {canAggress ? (
           sizing ? (
             <ActionButton onClick={submitRaise} disabled={disabled} shortcut="Enter" emphasis>
@@ -223,8 +236,8 @@ function buildPresets(state: HandState, legal: LegalActions, heroSeat: number): 
     if (state.currentBet <= bb) {
       // Opening or isolating. The playbook's rule is 5bb plus 2bb per limper.
       if (limpers > 0) {
-        push('iso', bb * (5 + 2 * limpers))
-        push('iso+', bb * (7 + 2 * limpers))
+        push('iso', isolationSize(bb, limpers))
+        push('iso+', isolationSize(bb, limpers + 1))
       } else {
         push('3x', bb * 3)
         push('4x', bb * 4)
