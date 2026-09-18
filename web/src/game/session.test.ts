@@ -274,6 +274,17 @@ describe('drilling one position', () => {
 })
 
 describe('starting on a later street', () => {
+  /** Finish a hand so the session will accept it. */
+  function playOutFrom(c: ReturnType<Session['startHand']>) {
+    while (!c.isComplete) {
+      if (c.advance()) {
+        const l = legalActions(c.state)
+        c.heroAct(l.canCheck ? check() : l.callAmount <= 20 ? call() : fold())
+      }
+    }
+    return c
+  }
+
   function streetSession(seed = 17) {
     return new Session(
       { config: CONFIG, heroSeat: 0, heroBuyIn: 400, gearFrequency: 'off', seed, watchFoldedHands: true },
@@ -285,7 +296,7 @@ describe('starting on a later street', () => {
     it(`hands hero a ${street} with a decision to make`, () => {
       const s = streetSession()
       let found = 0
-      for (let attempt = 0; attempt < 200 && found < 5; attempt++) {
+      for (let attempt = 0; attempt < 600 && found < 5; attempt++) {
         const c = s.startHand()
         if (!c.fastForwardTo(street)) continue
         found++
@@ -298,6 +309,7 @@ describe('starting on a later street', () => {
         // And there is someone to play against.
         const contenders = c.state.seats.filter((x) => x.status === 'active' || x.status === 'allin')
         expect(contenders.length).toBeGreaterThanOrEqual(2)
+        playOutFrom(c)
         s.finishHand(c.toRecord())
       }
       expect(found).toBe(5)
@@ -314,7 +326,7 @@ describe('starting on a later street', () => {
 
   it('tracks villain ranges through the auto-played preflop', () => {
     const s = streetSession(23)
-    for (let attempt = 0; attempt < 200; attempt++) {
+    for (let attempt = 0; attempt < 600; attempt++) {
       const c = s.startHand()
       if (!c.fastForwardTo('turn')) continue
       for (const villain of c.villainModels()) {
@@ -326,7 +338,7 @@ describe('starting on a later street', () => {
       }
       return
     }
-    throw new Error('no hand reached the turn in 200 tries')
+    throw new Error('no hand reached the turn in 600 tries')
   })
 
   it('conserves chips through the fast-forward', () => {
@@ -345,7 +357,12 @@ describe('starting on a later street', () => {
     let discarded = 0
     for (let i = 0; i < 40; i++) {
       let c = s.startHand()
+      // Bounded: a river spot arrives about one deal in twenty, so this is far past
+      // where failing means a bug rather than bad luck. An unbounded loop here is a
+      // synchronous spin that no test timeout can interrupt.
+      let attempts = 0
       while (!c.fastForwardTo('river')) {
+        if (++attempts > 800) throw new Error('no river spot in 800 deals')
         discarded++
         c = s.startHand()
       }
@@ -360,5 +377,35 @@ describe('starting on a later street', () => {
     // Discarded deals advance the deal counter but never the played count.
     expect(discarded).toBeGreaterThan(0)
     expect(s.handNumber).toBe(40 + discarded)
+  })
+})
+
+describe('the session refuses to bank an unfinished hand', () => {
+  it('throws rather than quietly destroying the pot', () => {
+    const s = newSession(77)
+    const c = s.startHand()
+    c.advance()
+    expect(c.isComplete).toBe(false)
+    expect(() => s.finishHand(c.toRecord())).toThrow(/still on the/)
+  })
+
+  it('keeps hero at the depth they chose across a losing run', () => {
+    const s = newSession(79)
+    for (let i = 0; i < 120; i++) {
+      const c = s.startHand()
+      // The top-up runs when a hand is dealt, so this is the moment that matters:
+      // hero is never dealt in short of the depth they chose to drill. Ending a
+      // hand short is fine and expected; starting one short is not.
+      const dealtWith = c.state.seats[0]!.stack + c.state.seats[0]!.totalCommitted
+      expect(dealtWith).toBeGreaterThanOrEqual(400 * 0.5)
+      while (!c.isComplete) {
+        // Play badly on purpose: call everything down.
+        if (c.advance()) {
+          const l = legalActions(c.state)
+          c.heroAct(l.canCheck ? check() : call())
+        }
+      }
+      s.finishHand(c.toRecord())
+    }
   })
 })

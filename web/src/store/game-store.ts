@@ -222,12 +222,18 @@ export const useGame = create<GameStore>((set, get) => ({
       let controller = session.startHand()
       if (startStreet !== 'preflop') {
         // Deal until hero actually arrives on that street with something to decide.
-        // Discarded hands are not committed, so they leave no trace in the results.
+        // Discarded hands are never committed, so they leave no trace in the results.
+        //
+        // Measured hit rates are about 8% for a flop, 6% for a turn and 5% for a
+        // river, since hero's reference player folds most hands before the flop. So
+        // a spot costs roughly 15 deals, a few milliseconds, and the budget below is
+        // far past the point where failing is a real possibility rather than a
+        // signal that something is wrong with the table.
         let attempts = 0
         while (!controller.fastForwardTo(startStreet)) {
-          if (++attempts > 120) {
+          if (++attempts > 600) {
             set({
-              error: `Could not reach the ${startStreet} in 120 hands. Try a looser table or an earlier street.`,
+              error: `Could not deal a ${startStreet} spot in 600 hands. Something is wrong with the table setup; try an earlier street.`,
             })
             return
           }

@@ -98,6 +98,8 @@ export interface BoardAnalysis {
   pairKind: Uint8Array
   /** evaluator Category per combo */
   category: Uint8Array
+  /** 1 when the hole cards add something beyond what the board gives everyone */
+  contributes: Uint8Array
   /** number of unblocked combos */
   available: number
 }
@@ -229,6 +231,7 @@ function computeBoard(board: readonly Card[], blockers?: Blockers): BoardAnalysi
   const draws = new Uint8Array(NUM_COMBOS)
   const pairKind = new Uint8Array(NUM_COMBOS)
   const category = new Uint8Array(NUM_COMBOS)
+  const contributesFlags = new Uint8Array(NUM_COMBOS)
 
   const seven = new Array<Card>(n + 2)
   for (let i = 0; i < n; i++) seven[i + 2] = board[i]!
@@ -272,15 +275,30 @@ function computeBoard(board: readonly Card[], blockers?: Blockers): BoardAnalysi
     else if (overs === 1) flags |= DrawFlag.OneOvercard
     draws[ci] = flags
 
-    // Relative pair strength.
+    /**
+     * What this hand contributes beyond the board.
+     *
+     * On a paired board every player holds the board's pair: on A-A-8 a king-five
+     * "has a pair of aces" exactly as everyone does, and on a trips board everyone
+     * "has trips". Judging the bucket from the seven-card category alone therefore
+     * labelled air as a made hand, and since the fold frequency for a made hand is
+     * near zero the bots became unfoldable on those boards. That is what had the
+     * scorer recommending bets twenty times the pot: nobody ever folded to them.
+     */
+    const pocket = rA === rB
+    const aOnBoard = (boardRankMask & (1 << rA)) !== 0
+    const bOnBoard = (boardRankMask & (1 << rB)) !== 0
+    const contributes = pocket || aOnBoard || bOnBoard
+    contributesFlags[ci] = contributes ? 1 : 0
+
+    // Relative pair strength, measured on the pair this hand actually owns.
     let pk: PairKind = 'none'
-    if (cat === Category.Pair) {
-      const pocket = rA === rB
-      const pairRank = pocket ? rA : (boardRankMask & (1 << rA)) !== 0 ? rA : rB
+    if (cat === Category.Pair && contributes) {
+      const ownPairRank = pocket ? rA : aOnBoard ? rA : rB
       if (pocket) {
-        pk = pairRank > boardHigh ? 'overpair' : pairRank < boardLow ? 'under' : 'middle'
-      } else if (pairRank === boardHigh) pk = 'top'
-      else if (pairRank === boardLow) pk = 'bottom'
+        pk = ownPairRank > boardHigh ? 'overpair' : ownPairRank < boardLow ? 'under' : 'middle'
+      } else if (ownPairRank === boardHigh) pk = 'top'
+      else if (ownPairRank === boardLow) pk = 'bottom'
       else pk = 'middle'
     }
     pairKind[ci] = PAIR_KINDS.indexOf(pk)
@@ -304,7 +322,9 @@ function computeBoard(board: readonly Card[], blockers?: Blockers): BoardAnalysi
   // Bucket assignment.
   for (let ci = 0; ci < NUM_COMBOS; ci++) {
     if (blocked[ci]) continue
-    bucket[ci] = BUCKET_ID[assignBucket(category[ci]!, strength[ci]!, PAIR_KINDS[pairKind[ci]!]!, draws[ci]!)]
+    bucket[ci] = BUCKET_ID[
+      assignBucket(category[ci]!, strength[ci]!, PAIR_KINDS[pairKind[ci]!]!, draws[ci]!, contributesFlags[ci] === 1)
+    ]
   }
 
   return {
@@ -318,14 +338,32 @@ function computeBoard(board: readonly Card[], blockers?: Blockers): BoardAnalysi
     draws,
     pairKind,
     category,
+    contributes: contributesFlags,
     available,
   }
 }
 
-function assignBucket(cat: number, strength: number, pk: PairKind, flags: number): Bucket {
-  if (cat >= Category.FullHouse) return 'nuts'
-  if (cat >= Category.TwoPair) return strength >= 0.93 ? 'nuts' : 'twoPairPlus'
-  if (cat === Category.Pair) {
+function assignBucket(
+  cat: number,
+  strength: number,
+  pk: PairKind,
+  flags: number,
+  contributes: boolean,
+): Bucket {
+  // A big category still has to be backed by what the hand actually beats. On a
+  // paired or trips board the category is inflated for everyone, so strength is
+  // the arbiter and a hand that beats little falls through to be judged on its
+  // own merits.
+  if (cat >= Category.TwoPair && contributes) {
+    if (strength >= 0.93) return 'nuts'
+    if (strength >= 0.7) return 'twoPairPlus'
+  } else if (cat >= Category.TwoPair && strength >= 0.97) {
+    // The board alone is a monster and everyone shares it, so only the very top of
+    // the distribution, which means the best kicker, counts as one.
+    return 'nuts'
+  }
+
+  if (cat === Category.Pair && contributes) {
     switch (pk) {
       case 'overpair':
         return 'overpair'
@@ -337,8 +375,10 @@ function assignBucket(cat: number, strength: number, pk: PairKind, flags: number
         return 'weakPair'
     }
   }
-  // Unpaired: draws or air.
+
+  // No pair of its own: draws first, then how much of the field it beats. A good
+  // kicker on a paired board plays like a weak made hand, which is what it is.
   if (flags & (DrawFlag.FlushDraw | DrawFlag.OESD)) return 'strongDraw'
   if (flags & (DrawFlag.Gutshot | DrawFlag.BackdoorFlush | DrawFlag.TwoOvercards)) return 'weakDraw'
-  return 'air'
+  return strength >= 0.55 ? 'weakPair' : 'air'
 }

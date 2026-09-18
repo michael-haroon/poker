@@ -174,7 +174,13 @@ export function scoreDecision(
 
   // --- Bets and raises ----------------------------------------------------
   if (legal.canBet || legal.canRaise) {
-    const sizes = (opts.raiseSizes ?? defaultRaiseSizes(state, legal.minRaiseTo, legal.maxRaiseTo)).filter(
+    const candidates = defaultRaiseSizes(state, legal.minRaiseTo, legal.maxRaiseTo)
+    if (opts.raiseSizes === undefined && candidates.cappedAllIn) {
+      notes.push(
+        'All in is left out here because it would be more than three times the pot, which is not a size this game contains.',
+      )
+    }
+    const sizes = (opts.raiseSizes ?? candidates.sizes).filter(
       (to) => to >= legal.minRaiseTo && to <= legal.maxRaiseTo,
     )
     for (const to of dedupe(sizes)) {
@@ -338,8 +344,23 @@ function villainResponse(afterBet: HandState, v: VillainModel, heroTo: number): 
   }
 }
 
-/** A spread of candidate sizes: the standard presets plus all in. */
-function defaultRaiseSizes(state: HandState, min: number, max: number): number[] {
+/**
+ * Candidate sizes, kept inside the game being modelled.
+ *
+ * All in is only offered when it is within about three pots. Deep stacked in a
+ * small pot it is arithmetically fine to jam twenty times the pot with a monster
+ * against opponents who call too much, and the scorer will happily say so, but no
+ * live player has that option in their repertoire and presenting it as the best
+ * play teaches a size rather than a skill. Overbets up to three times the pot stay
+ * available, which covers the aggression a real game contains.
+ */
+const MAX_OVERBET_POTS = 3
+
+function defaultRaiseSizes(
+  state: HandState,
+  min: number,
+  max: number,
+): { sizes: number[]; cappedAllIn: boolean } {
   const hero = seatAt(state, state.actingSeat!)
   const toCall = Math.max(0, state.currentBet - hero.committed)
   const potAfterCall = state.pot + toCall
@@ -349,9 +370,11 @@ function defaultRaiseSizes(state: HandState, min: number, max: number): number[]
     const to = Math.round(state.currentBet + f * potAfterCall)
     if (to >= min && to <= max) out.push(to)
   }
-  out.push(max)
+  const allInOverPots = potAfterCall > 0 ? (max - hero.committed) / potAfterCall : Infinity
+  const cappedAllIn = allInOverPots > MAX_OVERBET_POTS && out.length > 0
+  if (!cappedAllIn) out.push(max)
   if (out.length === 0) out.push(min)
-  return out
+  return { sizes: out, cappedAllIn }
 }
 
 const dedupe = (xs: readonly number[]): number[] => [...new Set(xs)].sort((a, b) => a - b)

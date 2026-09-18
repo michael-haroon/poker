@@ -102,6 +102,16 @@ The engine is pinned rather than trusted:
   bet $30, called 70% of the time, best hand 70% of the time when called gives
   EV(bet) $55.80 against EV(check) $47.40.
 
+### Where the model is weakest
+
+Opponents respond to the price and to their own hand, but they have no model of
+what hero's bet size implies about hero's range. A real player folds almost
+everything to a bet twenty times the pot because a bet that size means something;
+these bots only see that it is expensive. That is why candidate sizes are capped at
+three times the pot: past there the arithmetic is still sound but the opponent
+model is out of its depth, and "shove twenty times the pot" is a size no live game
+contains. Overbets up to three pots stay on the table.
+
 ### The bunching effect
 
 The simulator reproduces something worth knowing about, from first principles
@@ -125,6 +135,16 @@ for the shift to move a lot of hands across the boundary. It is why the paramete
 check runs under the gun only. It is also a reason to distrust any positional
 statistic quoted without saying what it conditioned on, including ones you
 calculate on yourself at the table.
+
+### A bug worth knowing about, found by measuring
+
+Hand buckets used to come from the seven-card category, which is wrong on a paired
+board. On A-A-8 every player holds a pair of aces, so nine-deuce was classified as
+a made pair; on 7-7-7 every hand was "trips", including nine-deuce. Fold frequency
+for a made hand is near zero, so bots became unfoldable on roughly a fifth of
+flops, and the scorer noticed that nobody ever folded and started recommending bets
+twenty times the pot as the best play. Buckets now describe what the hole cards add
+beyond what the board gives everyone.
 
 ## Relationship to the Python research in this repo
 

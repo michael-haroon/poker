@@ -155,7 +155,10 @@ export class Session {
   private refresh(): void {
     for (const s of this.seats) {
       if (this.isHero(s.seatIndex)) {
-        if (s.stack < this.config.config.bb) s.stack = this.config.heroBuyIn
+        // Top back up below half the chosen depth, which is both what the session
+        // review tells you to do at a real table and what keeps a drill at the
+        // depth you selected instead of drifting short after a losing stretch.
+        if (s.stack < this.config.heroBuyIn * 0.5) s.stack = this.config.heroBuyIn
         continue
       }
       const p = s.profile
@@ -222,8 +225,20 @@ export class Session {
     }
   }
 
-  /** Fold the hand's outcome back into the session and step every bot's mode. */
+  /**
+   * Fold the hand's outcome back into the session and step every bot's mode.
+   *
+   * The hand must be finished. Committing a hand that is still in progress would
+   * bank everyone's mid-hand stacks and quietly destroy whatever is in the pot,
+   * which drains stacks a little at a time and is invisible until somebody is
+   * playing for two dollars.
+   */
   finishHand(record: HandRecord): void {
+    if (record.finalState.street !== 'complete') {
+      throw new Error(
+        `cannot finish hand ${record.handId}: it is still on the ${record.finalState.street}`,
+      )
+    }
     for (const s of this.seats) {
       const final = record.finalState.seats[s.seatIndex]!
       const start = s.stack

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { parseCards, parseCard } from './cards'
-import { analyseBoard, bucketOf, pairKindOf, hasDraw, DrawFlag, clearBoardCache } from './board'
+import { analyseBoard, bucketOf, pairKindOf, hasDraw, DrawFlag, clearBoardCache, BUCKETS } from './board'
 import { comboIndex } from './hand-classes'
 import { blockersFrom } from './range'
 
@@ -130,5 +130,58 @@ describe('board texture', () => {
   it('reads the session review board 9s8h5s6sJs as wet', () => {
     const t = analyseBoard(parseCards('9s8h5s6sJs')).texture
     expect(t.wetness).toBeGreaterThan(0.6)
+  })
+})
+
+describe('paired and trips boards: what the hand adds, not what the board gives', () => {
+  // On A-A-8 every player holds a pair of aces. Calling that a made hand made bots
+  // unfoldable on ~17% of flops, which in turn had the scorer recommending bets
+  // twenty times the pot because nobody ever folded to them.
+  it('a hand with no pair of its own is not a made pair', () => {
+    const a = analyseBoard(parseCards('AdAs8d'))
+    expect(bucketOf(a, combo('9c2h'))).toBe('air')
+    expect(pairKindOf(a, combo('9c2h'))).toBe('none')
+    expect(a.contributes[combo('9c2h')]).toBe(0)
+  })
+
+  it('a good kicker on a paired board plays like a weak made hand', () => {
+    const a = analyseBoard(parseCards('AdAs8d'))
+    expect(bucketOf(a, combo('Kc5h'))).toBe('weakPair')
+  })
+
+  it('trips on the board do not give everyone a monster', () => {
+    const a = analyseBoard(parseCards('7h7d7s'))
+    for (const hand of ['9c2h', '8c3h']) {
+      expect(bucketOf(a, combo(hand)), hand).toBe('air')
+    }
+    // A pocket pair really does have a full house.
+    expect(bucketOf(a, combo('5c5h'))).toBe('twoPairPlus')
+  })
+
+  it('still recognises the hands that do use their own cards', () => {
+    const a = analyseBoard(parseCards('AdAs8d'))
+    expect(bucketOf(a, combo('AcKh'))).toBe('nuts') // trip aces
+    expect(bucketOf(a, combo('8c3h'))).toBe('twoPairPlus') // aces and eights
+    const k = analyseBoard(parseCards('KhKd4c'))
+    expect(bucketOf(k, combo('Kc5h'))).toBe('nuts') // trip kings
+  })
+
+  it('an unpaired board is unaffected', () => {
+    const a = analyseBoard(parseCards('Kh7d2c'))
+    expect(bucketOf(a, combo('KsQh'))).toBe('topPair')
+    expect(bucketOf(a, combo('7s8h'))).toBe('midPair')
+    expect(bucketOf(a, combo('2s8h'))).toBe('weakPair')
+    expect(bucketOf(a, combo('AsAh'))).toBe('overpair')
+    expect(bucketOf(a, combo('4s3h'))).toBe('air')
+  })
+
+  it('every combo on a paired board still gets exactly one bucket', () => {
+    for (const board of ['AdAs8d', '7h7d7s', 'KhKd4c', '9s9h2c']) {
+      const a = analyseBoard(parseCards(board))
+      for (let ci = 0; ci < 1326; ci++) {
+        if (a.blocked[ci]) continue
+        expect(BUCKETS[a.bucket[ci]!], `${board} combo ${ci}`).toBeDefined()
+      }
+    }
   })
 })

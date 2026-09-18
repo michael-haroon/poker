@@ -298,15 +298,37 @@ function postflopDist(combo: ComboIndex, ctx: DecisionContext): ActionDist {
 
   // --- Facing a bet --------------------------------------------------------
   if (node.facingBet > 0) {
-    const betFraction = node.facingBet / Math.max(node.bb, node.pot)
-    // How much the price moves this player. A station is nearly price blind.
-    const sizeMult = clamp(1 + params.betSizeSensitivity * (betFraction - 0.5) * 1.4, 0.35, 2.2)
-    let fold = params.foldToBet[bucket] * sizeMult * m.foldToBet
+    /**
+     * Players respond to the price, not to a pot fraction. A bet of nine times
+     * the pot and one of twenty both demand about half your equity to call, and
+     * both get folded to at similar rates. Expressing size this way also keeps the
+     * response unbounded: an earlier version multiplied a pot fraction and clamped
+     * it, which left a station folding 18.7% to a half-pot bet and 20.6% to a bet
+     * nine times the pot. Flat, and badly wrong: the trainer was recommending
+     * twelve-times-pot overshoves as the best play because nobody ever folded.
+     */
+    const needed = node.facingBet / Math.max(node.bb, node.pot + node.facingBet)
+    // A half-pot bet demands 25%. Everything beyond that is pressure.
+    const pressure = Math.max(0, (needed - 0.25) / 0.25)
+    let fold = params.foldToBet[bucket] * (1 + params.betSizeSensitivity * pressure * 1.6) * m.foldToBet
 
-    // Station-ness: a made pair or a real draw becomes almost unfoldable.
+    // Station-ness: a made pair or a real draw becomes almost unfoldable. It is
+    // stickiness rather than an inability to do arithmetic, so it fades as the
+    // price worsens. The defining station error is calling too many ordinary bets,
+    // not calling ten times the pot.
     if (params.callDownFactor > 0 && (strength >= 0.3 || strongDraw)) {
-      fold *= 1 - params.callDownFactor
-      if (params.callDownFactor > 0.5) reasons.push('will not fold a pair to one bet')
+      fold *= 1 - params.callDownFactor / (1 + pressure * 1.5)
+      if (params.callDownFactor > 0.5 && pressure < 0.5) reasons.push('will not fold a pair to one bet')
+    }
+
+    // Price floor: when a bet demands more equity than the hand can plausibly
+    // have, even the loosest player folds most of the time. handStrength is this
+    // holding's percentile against every combo on the board, which tracks equity
+    // closely enough to set a floor with.
+    const shortfall = needed - handStrength
+    if (shortfall > 0) {
+      const floor = clamp01(shortfall * 2.5) * clamp01(0.4 + 0.6 * pressure)
+      if (floor > fold) fold = floor
     }
     // Marginal made hands fold more on wet boards, draws fold less.
     if (strongDraw) fold *= 1 - 0.25 * wetness
@@ -337,7 +359,7 @@ function postflopDist(combo: ComboIndex, ctx: DecisionContext): ActionDist {
     if (params.raiseVsBet < 0.1 && (bucket === 'nuts' || bucket === 'twoPairPlus')) {
       reasons.push('passive: a raise here means a big hand')
     }
-    if (betFraction > 0.9 && params.betSizeSensitivity > 0.6) reasons.push('folds more to an overbet')
+    if (pressure > 0.4 && params.betSizeSensitivity > 0.6) reasons.push('folds more to an overbet')
 
     return {
       fold,
