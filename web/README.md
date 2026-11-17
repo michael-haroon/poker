@@ -19,7 +19,7 @@ pnpm dev            # http://localhost:3000
 Other commands:
 
 ```bash
-pnpm test           # 198 unit tests
+pnpm test           # 288 unit tests
 pnpm build          # production build
 pnpm sim [hands]    # headless bot-vs-bot simulation, asserts archetype behaviour
 pnpm bench          # evaluator throughput, asserts 2M+ evals/sec
@@ -29,6 +29,29 @@ SLOW=1 pnpm test    # adds the exhaustive 133,784,560-hand evaluator check
 
 Everything runs in the browser. There is no server, no account, and no network
 call during play. Equity and scoring run in a Web Worker.
+
+## The price drill
+
+`/odds` is a separate drill on pot odds, practised from both sides of the same
+number:
+
+- **Betting into a draw.** You hold the made hand and they are drawing. Pick a
+  size. Did it make their call a mistake?
+- **Calling with a draw.** You hold the draw and face a bet. Is calling making
+  money or losing it? Preflop, these are all-in shoves against a range.
+
+Draws covered: flush, open-ended, gutshot, flush plus straight, and full-house
+draws (a set, two pair, or a pocket pair once the board pairs) against a made
+straight or flush. Spots come on the flop and the turn, including turns where the
+draw only just arrived.
+
+Both hands are known, so the drawer's chance is exact enumeration, not the rule
+of 2 and 4. The verdict uses direct odds. On the turn there is one card to come.
+On the flop with stacks behind, a bet buys one card, because there is another bet
+coming. On the flop all in, the caller sees both cards, which is why a shove can
+under-charge a draw that a smaller bet would have priced out. Answers within a
+point and a half of break-even count as borderline. Implied odds are shown as the
+amount a losing call would need to win later, not folded into the verdict.
 
 ## How it is put together
 
@@ -42,7 +65,8 @@ src/game/      session and hand orchestration
 src/worker/    equity and scoring off the main thread
 src/store/     Zustand stores for settings and runtime state
 src/db/        Dexie (IndexedDB) for logged opponents and session results
-src/app/       pages: /train, /stats, /notebook, /settings
+src/drills/    the price drill: spot generation, exact outs, judging
+src/app/       pages: /train, /odds, /stats, /notebook, /settings
 ```
 
 ### The one design decision everything rests on
