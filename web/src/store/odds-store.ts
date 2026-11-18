@@ -7,7 +7,7 @@
 
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { DRAW_KINDS, type DrawKind, type DrillStreet, type Grade, type Side } from '../drills/odds'
+import { DRAW_KINDS, type DrawKind, type DrillStreet, type Grade, type Side, type StreetFilter } from '../drills/odds'
 
 export interface Tally {
   n: number
@@ -18,12 +18,15 @@ export interface Tally {
 
 const EMPTY: Tally = { n: 0, right: 0, close: 0, wrong: 0 }
 
-/** Keyed `${side}|${street}|${draw}`, with `preflop` as the draw for preflop spots. */
-export type TallyKey = `${Side}|${DrillStreet}|${DrawKind | 'preflop'}`
+/**
+ * Keyed `${side}|${street}|${draw}`. Preflop spots use `preflop` as the draw for
+ * all ins and `raise` for calls with stacks behind.
+ */
+export type TallyKey = `${Side}|${DrillStreet}|${DrawKind | 'preflop' | 'raise'}`
 
 interface OddsStore {
   sides: Side[]
-  streets: DrillStreet[]
+  streets: StreetFilter[]
   draws: DrawKind[]
   tallies: Partial<Record<TallyKey, Tally>>
   toggle(field: 'sides' | 'streets' | 'draws', value: string): void

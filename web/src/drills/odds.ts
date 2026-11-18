@@ -28,7 +28,8 @@ import { describeScore, evaluate, evaluate7 } from '../engine/evaluator'
 import { makeRng, type Rng } from '../engine/rng'
 import { requiredEquity, roundToChips } from '../engine/money'
 import { topPercent } from '../engine/ranking'
-import { blockersFrom, expandToCombos, type RangeWeights } from '../engine/range'
+import { blockersFrom, expandToCombos, rangeFrom, type RangeWeights } from '../engine/range'
+import { POSITION_OPENS } from '../engine/preset-ranges'
 import { equityVsRange } from '../engine/equity'
 import { CLASS_INFO, classOfCombo, comboIndex } from '../engine/hand-classes'
 
@@ -140,23 +141,49 @@ export interface PostflopSpot {
   math: DrawMath
 }
 
+/**
+ * Preflop shapes. A shove is pure price: no betting is left, so equity against
+ * the range is the whole answer. The rest leave stacks behind, so the price is
+ * only part of it, and they are graded on equity scaled by a rough realisation
+ * factor rather than on raw equity.
+ */
+export type PreflopKind = 'shove' | 'reshove' | 'defend' | 'threeBet' | 'coldCall'
+
+export const PREFLOP_KIND_LABELS: Readonly<Record<PreflopKind, string>> = {
+  shove: 'Facing an all in',
+  reshove: 'Facing an all in',
+  defend: 'Facing a raise',
+  threeBet: 'Facing a 3-bet',
+  coldCall: 'Facing a raise',
+}
+
 export interface PreflopSpot {
   type: 'preflop'
   seed: number
   side: 'call'
   street: 'preflop'
   draw: null
+  kind: PreflopKind
+  /** True for shoves: no more betting, nothing to realise. */
+  allIn: boolean
   hero: [Card, Card]
   heroClass: string
+  shape: HandShape
   villainRange: RangeWeights
-  rangePercent: number
+  /** "the top 12% of hands", "a standard cutoff open". */
+  rangeLabel: string
+  /** The range in notation, when it is a named one. */
+  rangeSpec: string | null
   /** "You are in the big blind. The button moves all in for 25bb." */
   story: string
-  /** Everything in the middle, including the shove. */
+  /** Everything in the middle, including the bet faced. */
   pot: number
   toCall: number
+  /** Hero's stack after calling. Zero when all in. */
+  behind: number
+  inPosition: boolean
   bb: number
-  /** Monte Carlo, 40,000 runouts: standard error about a quarter of a point. */
+  /** Raw equity against the range. Monte Carlo, 40,000 runouts: standard error about a quarter of a point. */
   equity: number
 }
 
@@ -165,6 +192,63 @@ export type Spot = PostflopSpot | PreflopSpot
 /** Which hand the drawer holds. */
 export const drawerCards = (s: PostflopSpot): [Card, Card] => (s.side === 'bet' ? s.villain : s.hero)
 export const madeCards = (s: PostflopSpot): [Card, Card] => (s.side === 'bet' ? s.hero : s.villain)
+
+// ---------------------------------------------------------------------------
+// Realisation
+// ---------------------------------------------------------------------------
+
+/**
+ * Rough hand shapes for realisation. "High" offsuit means any ace, or both cards
+ * nine or better: hands that make top pair with a kicker that holds up, or make
+ * straights with broadway cards.
+ */
+export type HandShape = 'pair' | 'suited' | 'offHigh' | 'offLow'
+
+export const SHAPE_LABELS: Readonly<Record<HandShape, string>> = {
+  pair: 'a pocket pair',
+  suited: 'a suited hand',
+  offHigh: 'an offsuit high hand',
+  offLow: 'an offsuit weak hand',
+}
+
+export function shapeOf(a: Card, b: Card): HandShape {
+  const hi = Math.max(rankOf(a), rankOf(b))
+  const lo = Math.min(rankOf(a), rankOf(b))
+  if (hi === lo) return 'pair'
+  if (suitOf(a) === suitOf(b)) return 'suited'
+  return hi === 12 || lo >= 7 ? 'offHigh' : 'offLow'
+}
+
+/**
+ * The share of its raw equity a hand gets to keep when the hand is not all in.
+ *
+ * A heuristic, not a measurement. Out of position, and with hands that miss and
+ * cannot continue, you fold before showdown more often than equity assumes, so
+ * you keep less of it. Pairs and suited hands keep more, because they make the
+ * hands that win big pots.
+ *
+ * Calibrated against decisions whose answer is not in dispute, rather than
+ * against a number quoted from somewhere: the big blind defends T8o and K4o
+ * against a button min-raise and folds 72o; defends 22 and 65s against an
+ * under-the-gun open and folds K4o; flats 99 but not KJo behind an
+ * under-the-gun open; calls a 3-bet in position with KQs. Those cases are pinned
+ * in the tests, so retuning this table cannot quietly break them.
+ *
+ * Deliberately not the main trainer's flat 0.92 / 1.04: a single number cannot
+ * get both ends of that list right.
+ */
+export const REALISATION: Readonly<Record<HandShape, { ip: number; oop: number }>> = {
+  pair: { ip: 1.0, oop: 0.95 },
+  suited: { ip: 1.05, oop: 0.95 },
+  offHigh: { ip: 0.95, oop: 0.85 },
+  offLow: { ip: 0.85, oop: 0.8 },
+}
+
+export const realisationFor = (shape: HandShape, inPosition: boolean): number =>
+  inPosition ? REALISATION[shape].ip : REALISATION[shape].oop
+
+/** Chance a pocket pair flops a set or better: 1 - C(48,3)/C(50,3). */
+export const SET_ON_FLOP = 1 - (48 * 47 * 46) / (50 * 49 * 48)
 
 // ---------------------------------------------------------------------------
 // Judging
@@ -213,7 +297,13 @@ export type CallAnswer = 'call' | 'fold'
 
 export interface CallVerdict {
   best: CallAnswer | 'either'
+  /** The equity the verdict uses: raw, or scaled by `realisation` preflop. */
   equity: number
+  rawEquity: number
+  /** 1 unless a preflop call leaves stacks behind and the adjustment is on. */
+  realisation: number
+  /** Distance from break-even inside which either answer is accepted. */
+  close: number
   required: number
   /** EV of calling over folding, direct odds. */
   ev: number
@@ -226,13 +316,26 @@ export interface CallVerdict {
   maxCallable: number
 }
 
-function verdictFromPrice(equity: number, potWithBet: number, toCall: number, cards: 1 | 2, allIn: boolean, potBefore: number): CallVerdict {
+function verdictFromPrice(
+  rawEquity: number,
+  potWithBet: number,
+  toCall: number,
+  cards: 1 | 2,
+  allIn: boolean,
+  potBefore: number,
+  realisation = 1,
+  close = CLOSE,
+): CallVerdict {
+  const equity = Math.min(1, rawEquity * realisation)
   const required = requiredEquity(potWithBet, toCall)
   const best: CallVerdict['best'] =
-    Math.abs(equity - required) < CLOSE ? 'either' : equity > required ? 'call' : 'fold'
+    Math.abs(equity - required) < close ? 'either' : equity > required ? 'call' : 'fold'
   return {
     best,
     equity,
+    rawEquity,
+    realisation,
+    close,
     required,
     ev: callEv(equity, potWithBet, toCall),
     cards,
@@ -244,8 +347,24 @@ function verdictFromPrice(equity: number, potWithBet: number, toCall: number, ca
   }
 }
 
-export function judgeCall(s: Spot): CallVerdict {
-  if (s.type === 'preflop') return verdictFromPrice(s.equity, s.pot, s.toCall, 2, true, s.pot - s.toCall)
+/**
+ * Borderline band for preflop calls that leave stacks behind. Wider than the
+ * all-in band because the realisation factor is an estimate, and pretending it
+ * is good to a point and a half would mark sound calls wrong.
+ */
+export const CLOSE_PREFLOP_RAISE = 0.03
+
+export interface JudgeOptions {
+  /** Apply the realisation factor to preflop calls with stacks behind. Default true. */
+  realise?: boolean
+}
+
+export function judgeCall(s: Spot, opts: JudgeOptions = {}): CallVerdict {
+  if (s.type === 'preflop') {
+    if (s.allIn) return verdictFromPrice(s.equity, s.pot, s.toCall, 2, true, s.pot - s.toCall)
+    const r = opts.realise === false ? 1 : realisationFor(s.shape, s.inPosition)
+    return verdictFromPrice(s.equity, s.pot, s.toCall, 2, false, s.pot - s.toCall, r, CLOSE_PREFLOP_RAISE)
+  }
   const p = pricingFor(s, s.facing)
   return verdictFromPrice(p.equity, s.pot + s.facing, s.facing, p.cards, p.allIn, s.pot)
 }
@@ -757,58 +876,194 @@ function classNameOf(a: Card, b: Card): string {
   return CLASS_INFO[classOfCombo(comboIndex(a, b))]!.name
 }
 
+interface PreflopSetup {
+  kind: PreflopKind
+  story: string
+  pot: number
+  toCall: number
+  behind: number
+  inPosition: boolean
+  range: RangeWeights
+  rangeLabel: string
+  rangeSpec: string | null
+}
+
+/** Dead blinds left in the pot when hero and villain are the only two in it. */
+function deadBlinds(heroPos: string, villainPos: string): number {
+  let dead = 0
+  if (heroPos !== 'SB' && villainPos !== 'SB') dead += PREFLOP_SB
+  if (heroPos !== 'BB' && villainPos !== 'BB') dead += PREFLOP_BB
+  return dead
+}
+
+/** Postflop order, first to act first. The blinds act first postflop. */
+const POSTFLOP_ORDER = ['SB', 'BB', 'UTG', 'HJ', 'CO', 'BTN']
+const actsLast = (hero: string, villain: string) => POSTFLOP_ORDER.indexOf(hero) > POSTFLOP_ORDER.indexOf(villain)
+
+const POS_SHORT: Record<string, string> = {
+  UTG: 'under-the-gun',
+  HJ: 'hijack',
+  CO: 'cutoff',
+  BTN: 'button',
+  SB: 'small blind',
+  BB: 'big blind',
+}
+
+function openRange(pos: string): { range: RangeWeights; label: string; spec: string } {
+  const o = POSITION_OPENS[pos]!
+  return { range: rangeFrom(o.spec), label: `a standard ${POS_SHORT[pos]} open, about ${o.percent}% of hands`, spec: o.spec }
+}
+
+function setupShove(rng: Rng): PreflopSetup {
+  const villainPos = rng.pick(['UTG', 'HJ', 'CO', 'BTN', 'SB'])
+  const shoveBb = rng.pick([10, 12, 15, 18, 20, 25, 30])
+  const pct = villainPos === 'UTG' ? rng.pick([6, 9]) : villainPos === 'HJ' ? rng.pick([9, 12]) : rng.pick([15, 20, 30, 40])
+  const shove = shoveBb * PREFLOP_BB
+  return {
+    kind: 'shove',
+    story: `You are in the big blind. Everyone folds to ${POS_NAME[villainPos]}, who moves all in for ${shoveBb}bb ($${shove}).`,
+    pot: shove + PREFLOP_BB + deadBlinds('BB', villainPos),
+    toCall: shove - PREFLOP_BB,
+    behind: 0,
+    inPosition: false,
+    range: topPercent(pct),
+    rangeLabel: `the top ${pct}% of hands`,
+    rangeSpec: null,
+  }
+}
+
+function laterSeats(heroPos: string): string[] {
+  return heroPos === 'HJ' ? ['CO', 'BTN', 'SB', 'BB'] : heroPos === 'CO' ? ['BTN', 'SB', 'BB'] : ['SB', 'BB']
+}
+
+function setupReshove(rng: Rng): PreflopSetup {
+  const heroPos = rng.pick(['HJ', 'CO', 'BTN'])
+  const villainPos = rng.pick(laterSeats(heroPos))
+  const open = 3 * PREFLOP_BB
+  const shoveBb = rng.pick([20, 25, 30, 40])
+  const pct = rng.pick([5, 7, 10, 14])
+  const shove = shoveBb * PREFLOP_BB
+  return {
+    kind: 'reshove',
+    story: `You open to $${open} from ${POS_NAME[heroPos]}. ${cap(POS_NAME[villainPos]!)} moves all in for ${shoveBb}bb ($${shove}). Everyone else folds.`,
+    pot: open + shove + deadBlinds(heroPos, villainPos),
+    toCall: shove - open,
+    behind: 0,
+    inPosition: actsLast(heroPos, villainPos),
+    range: topPercent(pct),
+    rangeLabel: `the top ${pct}% of hands`,
+    rangeSpec: null,
+  }
+}
+
+/** Big blind against a single open, everyone else folded. */
+function setupDefend(rng: Rng, stack: number): PreflopSetup {
+  const villainPos = rng.pick(['UTG', 'HJ', 'CO', 'BTN', 'BTN', 'SB'])
+  const open = villainPos === 'SB' ? rng.pick([6, 8]) : rng.pick([5, 6, 8, 10, 12])
+  const r = openRange(villainPos)
+  return {
+    kind: 'defend',
+    story: `You are in the big blind with $${stack}. Everyone folds to ${POS_NAME[villainPos]}, who raises to $${open}. Everyone else folds.`,
+    pot: open + PREFLOP_BB + deadBlinds('BB', villainPos),
+    toCall: open - PREFLOP_BB,
+    behind: stack - open,
+    inPosition: villainPos === 'SB',
+    range: r.range,
+    rangeLabel: r.label,
+    rangeSpec: r.spec,
+  }
+}
+
+/** Hero opened, someone behind 3-bets, not all in. */
+function setupThreeBet(rng: Rng, stack: number): PreflopSetup {
+  const heroPos = rng.pick(['HJ', 'CO', 'BTN'])
+  const villainPos = rng.pick(laterSeats(heroPos))
+  const open = rng.pick([6, 8, 10])
+  const blind = villainPos === 'SB' || villainPos === 'BB'
+  const threeBet = roundToChips(open * (blind ? rng.pick([3.5, 4, 4.5]) : rng.pick([3, 3.5])))
+  const pct = rng.pick([4, 6, 8, 11])
+  return {
+    kind: 'threeBet',
+    story: `You open to $${open} from ${POS_NAME[heroPos]} with $${stack}. ${cap(POS_NAME[villainPos]!)} 3-bets to $${threeBet}. Everyone else folds.`,
+    pot: open + threeBet + deadBlinds(heroPos, villainPos),
+    toCall: threeBet - open,
+    behind: stack - threeBet,
+    inPosition: actsLast(heroPos, villainPos),
+    range: topPercent(pct),
+    rangeLabel: `a 3-betting range of the top ${pct}% of hands`,
+    rangeSpec: null,
+  }
+}
+
+/** Flatting an early open from later position. Assumes the blinds fold. */
+function setupColdCall(rng: Rng, stack: number): PreflopSetup {
+  const villainPos = rng.pick(['UTG', 'HJ'])
+  const heroPos = villainPos === 'UTG' ? rng.pick(['HJ', 'CO', 'BTN']) : rng.pick(['CO', 'BTN'])
+  const open = rng.pick([6, 8, 10, 12])
+  const r = openRange(villainPos)
+  return {
+    kind: 'coldCall',
+    story: `You are in ${POS_NAME[heroPos]} with $${stack}. ${cap(POS_NAME[villainPos]!)} raises to $${open} and it folds to you. Assume the blinds fold if you call.`,
+    pot: open + PREFLOP_SB + PREFLOP_BB,
+    toCall: open,
+    behind: stack - open,
+    inPosition: true,
+    range: r.range,
+    rangeLabel: r.label,
+    rangeSpec: r.spec,
+  }
+}
+
+export type PreflopFamily = 'allIn' | 'raise'
+
 /**
- * A shove to call or fold. Two shapes: defending the big blind against an open
- * shove, and having opened only to be re-shoved on. The hand is chosen so its
- * equity lands near the price, which is where the decision is worth practising.
+ * A preflop call or fold. All-in shapes are pure price; raised shapes leave
+ * stacks behind and are judged with the realisation factor. The hand is chosen
+ * so its (adjusted) equity lands near the price, which is where the decision
+ * is worth practising.
  */
-export function makePreflopSpot(seed: number): PreflopSpot {
+export function makePreflopSpot(seed: number, family?: PreflopFamily): PreflopSpot {
   const rng = makeRng(seed)
-  const reshove = rng.next() < 0.45
-  let story: string
-  let pot: number
-  let toCall: number
-  let pct: number
+  const fam = family ?? (rng.next() < 0.5 ? 'allIn' : 'raise')
+  const stack = rng.pick([150, 200, 200, 300])
+  const setup =
+    fam === 'allIn'
+      ? rng.next() < 0.55
+        ? setupShove(rng)
+        : setupReshove(rng)
+      : rng.pick([setupDefend, setupDefend, setupThreeBet, setupColdCall])(rng, stack)
+  const allIn = setup.behind === 0
 
-  if (!reshove) {
-    const villainPos = rng.pick(['UTG', 'HJ', 'CO', 'BTN', 'SB'])
-    const shoveBb = rng.pick([10, 12, 15, 18, 20, 25, 30])
-    pct = villainPos === 'UTG' ? rng.pick([6, 9]) : villainPos === 'HJ' ? rng.pick([9, 12]) : rng.pick([15, 20, 30, 40])
-    const shove = shoveBb * PREFLOP_BB
-    pot = shove + PREFLOP_BB + (villainPos === 'SB' ? 0 : PREFLOP_SB)
-    toCall = shove - PREFLOP_BB
-    story = `You are in the big blind. Everyone folds to ${POS_NAME[villainPos]}, who moves all in for ${shoveBb}bb ($${shove}).`
-  } else {
-    const heroPos = rng.pick(['HJ', 'CO', 'BTN'])
-    const later = heroPos === 'HJ' ? ['CO', 'BTN', 'SB', 'BB'] : heroPos === 'CO' ? ['BTN', 'SB', 'BB'] : ['SB', 'BB']
-    const villainPos = rng.pick(later)
-    const open = 3 * PREFLOP_BB
-    const shoveBb = rng.pick([20, 25, 30, 40])
-    pct = rng.pick([5, 7, 10, 14])
-    const shove = shoveBb * PREFLOP_BB
-    const deadBlinds = villainPos === 'SB' ? PREFLOP_BB : villainPos === 'BB' ? PREFLOP_SB : PREFLOP_SB + PREFLOP_BB
-    pot = open + shove + deadBlinds
-    toCall = shove - open
-    story = `You open to $${open} from ${POS_NAME[heroPos]}. ${cap(POS_NAME[villainPos]!)} moves all in for ${shoveBb}bb ($${shove}). Everyone else folds.`
-  }
-
-  const range = topPercent(pct)
-  const required = requiredEquity(pot, toCall)
+  const required = requiredEquity(setup.pot, setup.toCall)
   const quick = (h: [Card, Card], trials: number, s: number) =>
-    equityVsRange(h, expandToCombos(range, blockersFrom(h)), [], { trials, seed: s }).equity
+    equityVsRange(h, expandToCombos(setup.range, blockersFrom(h)), [], { trials, seed: s }).equity
+  const adjust = (h: [Card, Card]) => (allIn ? 1 : realisationFor(shapeOf(h[0], h[1]), setup.inPosition))
 
+  // Decide the answer first, then find a hand that gives it: a clear call, a
+  // clear fold, or now and then a borderline spot. Searching for "near the
+  // line" alone lands most hands inside the borderline band, which teaches
+  // nothing.
+  const close = allIn ? CLOSE : CLOSE_PREFLOP_RAISE
+  const borderline = rng.next() < 0.12
+  const sign = rng.next() < 0.5 ? 1 : -1
+  const aim = borderline ? 0 : sign * (close + 0.04)
+  const fits = (gap: number) =>
+    borderline ? Math.abs(gap) < close : Math.sign(gap) === sign && Math.abs(gap) > close + 0.005 && Math.abs(gap) < 0.13
   let best: [Card, Card] = randomHand(rng)
-  let bestGap = Infinity
-  const window = 0.02 + rng.next() * 0.08
-  for (let i = 0; i < 40; i++) {
+  let bestMiss = Infinity
+  for (let i = 0; i < 80; i++) {
     const h = randomHand(rng)
-    const gap = Math.abs(quick(h, 2500, seed + i) - required)
-    if (gap < bestGap) {
+    const gap = quick(h, 2500, seed + i) * adjust(h) - required
+    if (fits(gap)) {
       best = h
-      bestGap = gap
+      break
     }
-    if (gap < window && gap > 0.005) break
+    if (Math.abs(gap - aim) < bestMiss) {
+      best = h
+      bestMiss = Math.abs(gap - aim)
+    }
   }
+  if (rankOf(best[1]) > rankOf(best[0])) best = [best[1], best[0]]
   const equity = quick(best, 40_000, seed ^ 0x5bd1e995)
 
   return {
@@ -817,13 +1072,19 @@ export function makePreflopSpot(seed: number): PreflopSpot {
     side: 'call',
     street: 'preflop',
     draw: null,
+    kind: setup.kind,
+    allIn,
     hero: best,
     heroClass: classNameOf(best[0], best[1]),
-    villainRange: range,
-    rangePercent: pct,
-    story,
-    pot,
-    toCall,
+    shape: shapeOf(best[0], best[1]),
+    villainRange: setup.range,
+    rangeLabel: setup.rangeLabel,
+    rangeSpec: setup.rangeSpec,
+    story: setup.story,
+    pot: setup.pot,
+    toCall: setup.toCall,
+    behind: setup.behind,
+    inPosition: setup.inPosition,
     bb: PREFLOP_BB,
     equity,
   }
@@ -835,30 +1096,38 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 // Choosing the next spot
 // ---------------------------------------------------------------------------
 
+/**
+ * Street filters. Preflop is split in two, because an all-in call and a call
+ * with stacks behind are different questions.
+ */
+export type StreetFilter = 'preflop' | 'preflopRaise' | 'flop' | 'turn'
+
 export interface DrillOptions {
   sides: readonly Side[]
-  streets: readonly DrillStreet[]
+  streets: readonly StreetFilter[]
   draws: readonly DrawKind[]
 }
 
 /**
  * The next spot under the user's filters. Preflop is calling only, since the
- * betting side of a preflop all in is a different drill. Falls back to a flop
+ * betting side of a preflop decision is a different drill. Falls back to a flop
  * spot if the filters leave nothing to deal.
  */
 export function nextSpot(seed: number, opts: DrillOptions): Spot {
   const rng = makeRng(seed ^ 0x9e3779b9)
-  const combos: { side: Side; street: DrillStreet }[] = []
+  const combos: { side: Side; street: StreetFilter }[] = []
   for (const side of opts.sides) {
     for (const street of opts.streets) {
-      if (street === 'preflop' && side === 'bet') continue
-      if (street !== 'preflop' && opts.draws.length === 0) continue
+      const pre = street === 'preflop' || street === 'preflopRaise'
+      if (pre && side === 'bet') continue
+      if (!pre && opts.draws.length === 0) continue
       combos.push({ side, street })
     }
   }
   if (combos.length === 0) combos.push({ side: opts.sides[0] ?? 'call', street: 'flop' })
   const pick = rng.pick(combos)
-  if (pick.street === 'preflop') return makePreflopSpot(seed)
+  if (pick.street === 'preflop') return makePreflopSpot(seed, 'allIn')
+  if (pick.street === 'preflopRaise') return makePreflopSpot(seed, 'raise')
   const draw = opts.draws.length ? rng.pick(opts.draws) : 'flush'
   return makePostflopSpot(seed, pick.side, pick.street, draw)
 }

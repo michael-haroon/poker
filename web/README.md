@@ -19,7 +19,7 @@ pnpm dev            # http://localhost:3000
 Other commands:
 
 ```bash
-pnpm test           # 288 unit tests
+pnpm test           # 311 unit tests
 pnpm build          # production build
 pnpm sim [hands]    # headless bot-vs-bot simulation, asserts archetype behaviour
 pnpm bench          # evaluator throughput, asserts 2M+ evals/sec
@@ -38,7 +38,16 @@ number:
 - **Betting into a draw.** You hold the made hand and they are drawing. Pick a
   size. Did it make their call a mistake?
 - **Calling with a draw.** You hold the draw and face a bet. Is calling making
-  money or losing it? Preflop, these are all-in shoves against a range.
+  money or losing it?
+- **Preflop.** Calls against a range, in two kinds. All-in shoves are pure price.
+  Raises with stacks behind (defending the big blind, facing a 3-bet, flatting an
+  early open) cannot be, so equity is scaled by a rough realisation factor by hand
+  shape and position, and anything within 3 points of the price is borderline.
+  The factor is calibrated against decisions nobody disputes (the big blind
+  defends T8o against a button min-raise and folds 72o; defends 22 and 65s against
+  an under-the-gun open and folds K4o), and those are pinned in the tests. The
+  "Adjust for position" setting turns it off. Pocket pairs also get a set-mining
+  line, which is shown but not counted in the verdict.
 
 Draws covered: flush, open-ended, gutshot, flush plus straight, and full-house
 draws (a set, two pair, or a pocket pair once the board pairs) against a made

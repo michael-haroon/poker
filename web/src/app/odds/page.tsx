@@ -17,6 +17,9 @@ import {
   judgeCall,
   maxCallableBet,
   nextSpot,
+  PREFLOP_KIND_LABELS,
+  SET_ON_FLOP,
+  SHAPE_LABELS,
   type BetVerdict,
   type CallAnswer,
   type CallVerdict,
@@ -27,15 +30,25 @@ import {
   type PreflopSpot,
   type Side,
   type Spot,
+  type StreetFilter,
 } from '../../drills/odds'
 import { sumTallies, useOdds, type TallyKey } from '../../store/odds-store'
+import { useSettings } from '../../store/settings-store'
 
 type Answer = { kind: 'call'; choice: CallAnswer } | { kind: 'bet'; amount: number }
 
 const STREET_LABEL: Record<DrillStreet, string> = { preflop: 'Preflop', flop: 'Flop', turn: 'Turn' }
+const FILTER_LABEL: Record<StreetFilter, string> = {
+  preflop: 'Preflop all in',
+  preflopRaise: 'Preflop raise',
+  flop: 'Flop',
+  turn: 'Turn',
+}
 const SIDE_LABEL: Record<Side, string> = { bet: 'Betting into a draw', call: 'Calling with a draw' }
 
-const tallyKey = (s: Spot): TallyKey => `${s.side}|${s.street}|${s.draw ?? 'preflop'}` as TallyKey
+/** Preflop all ins keep the `preflop` key they always had; calls with stacks behind are `raise`. */
+const tallyKey = (s: Spot): TallyKey =>
+  (s.type === 'preflop' ? `call|preflop|${s.allIn ? 'preflop' : 'raise'}` : `${s.side}|${s.street}|${s.draw}`) as TallyKey
 
 /**
  * The price drill. One question per spot, asked from either side of the same
@@ -70,7 +83,8 @@ export default function OddsPage() {
       if (!spot || answer) return
       setAnswer(a)
       let grade: Grade
-      if (a.kind === 'call') grade = gradeCall(judgeCall(spot), a.choice)
+      const realise = useSettings.getState().useRealisationFactor
+      if (a.kind === 'call') grade = gradeCall(judgeCall(spot, { realise }), a.choice)
       else grade = gradeBet(judgeBet(spot as PostflopSpot, a.amount))
       useOdds.getState().record(tallyKey(spot), grade)
     },
@@ -176,17 +190,26 @@ function Filters() {
         ))}
       </FilterGroup>
       <FilterGroup label="Street">
-        {(['preflop', 'flop', 'turn'] as DrillStreet[]).map((st) => (
-          <Chip
-            key={st}
-            selected={odds.streets.includes(st)}
-            onClick={() => odds.toggle('streets', st)}
-            title={st === 'preflop' ? 'Preflop spots are all-in calls. They only come up on the calling side.' : undefined}
-            muted={st === 'preflop' && preflopOnlyBet}
-          >
-            {STREET_LABEL[st]}
-          </Chip>
-        ))}
+        {(['preflop', 'preflopRaise', 'flop', 'turn'] as StreetFilter[]).map((st) => {
+          const pre = st === 'preflop' || st === 'preflopRaise'
+          return (
+            <Chip
+              key={st}
+              selected={odds.streets.includes(st)}
+              onClick={() => odds.toggle('streets', st)}
+              title={
+                st === 'preflop'
+                  ? 'All-in calls: pure price. Calling side only.'
+                  : st === 'preflopRaise'
+                    ? 'Calls with stacks behind, judged with a rough adjustment for position and hand type. Calling side only.'
+                    : undefined
+              }
+              muted={pre && preflopOnlyBet}
+            >
+              {FILTER_LABEL[st]}
+            </Chip>
+          )
+        })}
       </FilterGroup>
       <FilterGroup label="Draws">
         {DRAW_KINDS.map((d) => (
@@ -327,10 +350,16 @@ function PreflopView({ spot }: { spot: PreflopSpot }) {
     <div className="table-well flex flex-col gap-5 rounded-[var(--radius-plate)] px-6 py-5">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <span className="w-condensed text-[12px] font-semibold tracking-[0.12em] text-bone-dim uppercase">
-          Preflop · You are facing an all in
+          Preflop · You are {PREFLOP_KIND_LABELS[spot.kind].toLowerCase()}
         </span>
         <span className="w-condensed tnum text-[12px] text-bone-dim">
           $1/$2 · Pot <span className="text-bone">{money(spot.pot)}</span>
+          {spot.allIn ? null : (
+            <>
+              <span className="mx-2 text-bone-faint">·</span>
+              Behind after calling <span className="text-bone">{money(spot.behind)}</span>
+            </>
+          )}
         </span>
       </div>
       <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_260px]">
@@ -338,17 +367,18 @@ function PreflopView({ spot }: { spot: PreflopSpot }) {
           <p className="text-[14px] text-bone">{spot.story}</p>
           <HandBox who="You" cards={spot.hero} label={spot.heroClass} shown />
           <p className="text-[13px] text-bone-dim">
-            You put them on the top <span className="text-bone">{spot.rangePercent}%</span> of hands, shown on
-            the right.
+            You put them on <span className="text-bone">{spot.rangeLabel}</span>
+            {spot.rangeSpec ? <>: {spot.rangeSpec}</> : null}. It is shown on the right.
           </p>
           <p className="text-[14px] text-bone">
-            Calling costs {money(spot.toCall)} more. Call or fold?
+            {spot.allIn
+              ? `Calling costs ${money(spot.toCall)} more and there is no betting after it.`
+              : `Calling costs ${money(spot.toCall)} more, and you will be ${spot.inPosition ? 'in position' : 'out of position'} after the flop.`}{' '}
+            Call or fold?
           </p>
         </div>
         <div className="flex flex-col gap-1">
-          <span className="w-condensed text-[11px] tracking-wide text-bone-faint uppercase">
-            Their range, top {spot.rangePercent}%
-          </span>
+          <span className="w-condensed text-[11px] tracking-wide text-bone-faint uppercase">Their range</span>
           <RangeGrid value={spot.villainRange} blockers={blockers} readOnly />
         </div>
       </div>
@@ -525,12 +555,24 @@ function callHeadline(v: CallVerdict, choice: CallAnswer): string {
 }
 
 function CallFeedback({ spot, choice }: { spot: Spot; choice: CallAnswer }) {
-  const v = judgeCall(spot)
+  const realise = useSettings((s) => s.useRealisationFactor)
+  const v = judgeCall(spot, { realise })
   const grade = gradeCall(v, choice)
+  const meterLabel =
+    spot.type === 'postflop' ? 'Your chance' : v.realisation !== 1 ? 'Your equity, adjusted' : 'Your equity'
+  if (spot.type === 'preflop' && !spot.allIn) {
+    return (
+      <>
+        <Headline grade={grade}>{callHeadline(v, choice)}</Headline>
+        <PriceMeter have={v.equity} need={v.required} haveLabel={meterLabel} />
+        <PreflopRaiseLines spot={spot} v={v} />
+      </>
+    )
+  }
   return (
     <>
       <Headline grade={grade}>{callHeadline(v, choice)}</Headline>
-      <PriceMeter have={v.equity} need={v.required} haveLabel={spot.type === 'preflop' ? 'Your equity' : 'Your chance'} />
+      <PriceMeter have={v.equity} need={v.required} haveLabel={meterLabel} />
       <ul className="flex flex-col gap-2 text-[13px] text-bone-dim">
         {spot.type === 'postflop' ? (
           <>
@@ -545,7 +587,7 @@ function CallFeedback({ spot, choice }: { spot: Spot; choice: CallAnswer }) {
           </>
         ) : (
           <li>
-            Against the top {spot.rangePercent}%, {spot.heroClass} wins{' '}
+            Against {spot.rangeLabel}, {spot.heroClass} wins{' '}
             <b className="font-semibold text-bone">{percent(v.equity)}</b> of the time.
           </li>
         )}
@@ -570,6 +612,55 @@ function CallFeedback({ spot, choice }: { spot: Spot; choice: CallAnswer }) {
         ) : null}
       </ul>
     </>
+  )
+}
+
+/**
+ * Feedback for a preflop call with stacks behind. The price is the same sum as
+ * an all in, but the equity is discounted for the betting still to come, and
+ * the feedback says so in as many words: it is an estimate, and the place to
+ * disagree with a verdict.
+ */
+function PreflopRaiseLines({ spot, v }: { spot: PreflopSpot; v: CallVerdict }) {
+  const where = spot.inPosition ? 'In position' : 'Out of position'
+  const setNeed = spot.toCall * ((1 - SET_ON_FLOP) / SET_ON_FLOP)
+  const deepEnough = spot.behind >= 15 * spot.toCall
+  return (
+    <ul className="flex flex-col gap-2 text-[13px] text-bone-dim">
+      <li>
+        Against {spot.rangeLabel}, {spot.heroClass} has{' '}
+        <b className="font-semibold text-bone">{percent(v.rawEquity)}</b> if every hand went to showdown.
+      </li>
+      <li>
+        {v.realisation === 1 ? (
+          <>The position adjustment is off in settings, so this is judged on raw equity.</>
+        ) : (
+          <>
+            {where} with {SHAPE_LABELS[spot.shape]}, you keep roughly {percent(v.realisation)} of that, about{' '}
+            <b className="font-semibold text-bone">{percent(v.equity)}</b>.{' '}
+            {v.realisation < 1
+              ? 'When you miss you often fold before showdown, so you do not collect all of it.'
+              : 'Acting last and making strong hands lets you collect a little more than your share.'}{' '}
+            This is a rough estimate, so anything within {percent(v.close)} of the price counts as borderline.
+          </>
+        )}
+      </li>
+      <li>
+        You pay {money(v.toCall)} to win {money(v.potWithBet)}, so you need{' '}
+        <b className="font-semibold text-bone">{percent(v.required)}</b>. Calling is worth roughly{' '}
+        <b className="font-semibold text-bone">{signedMoney(v.ev)}</b>.
+      </li>
+      {spot.shape === 'pair' ? (
+        <li>
+          Set-mining, not counted above: you flop a set {percent(SET_ON_FLOP)} of the time, so calling{' '}
+          {money(spot.toCall)} on sets alone needs about {money(setNeed)} back each time you hit. With{' '}
+          {money(spot.behind)} behind,{' '}
+          {deepEnough
+            ? 'there is room for that against someone who pays off a set.'
+            : 'that is thin. The usual guide is fifteen times the call behind, because you do not always get paid.'}
+        </li>
+      ) : null}
+    </ul>
   )
 }
 
@@ -774,6 +865,11 @@ function TallyView() {
             <td className="py-1.5 text-bone-dim">Preflop all in</td>
             <td colSpan={3} />
             <td className="py-1.5 text-right">{cell('call|preflop|preflop')}</td>
+          </tr>
+          <tr className="border-t border-rail-soft">
+            <td className="py-1.5 text-bone-dim">Preflop raise</td>
+            <td colSpan={3} />
+            <td className="py-1.5 text-right">{cell('call|preflop|raise')}</td>
           </tr>
         </tbody>
       </table>

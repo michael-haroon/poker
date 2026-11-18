@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import { parseCards, type Card } from '../engine/cards'
 import { evaluate } from '../engine/evaluator'
+import { equityVsRange } from '../engine/equity'
+import { blockersFrom, expandToCombos, rangeFrom, type RangeWeights } from '../engine/range'
+import { topPercent } from '../engine/ranking'
+import { canonicalCombo } from '../engine/hand-classes'
+import { POSITION_OPENS } from '../engine/preset-ranges'
 import {
   CLOSE,
   DRAW_KINDS,
@@ -18,7 +23,12 @@ import {
   maxCallableBet,
   minBetToDeny,
   nextSpot,
+  realisationFor,
+  shapeOf,
+  CLOSE_PREFLOP_RAISE,
+  SET_ON_FLOP,
   type PostflopSpot,
+  type PreflopSpot,
   type Side,
 } from './odds'
 
@@ -205,7 +215,9 @@ describe('generated spots are what they say they are', () => {
 
   it('preflop spots account for the money that is already in', () => {
     for (let seed = 1; seed <= 6; seed++) {
-      const p = makePreflopSpot(seed)
+      const p = makePreflopSpot(seed, 'allIn')
+      expect(p.allIn).toBe(true)
+      expect(p.behind).toBe(0)
       expect(p.toCall).toBeGreaterThan(0)
       expect(p.toCall).toBeLessThan(p.pot)
       expect(p.equity).toBeGreaterThan(0.1)
@@ -222,5 +234,126 @@ describe('generated spots are what they say they are', () => {
       expect(s.street).toBe('turn')
       expect(s.draw).toBe('gutshot')
     }
+  })
+})
+
+describe('preflop calls with stacks behind', () => {
+  it('classifies hand shapes', () => {
+    expect(shapeOf(...two('7c7d'))).toBe('pair')
+    expect(shapeOf(...two('8h7h'))).toBe('suited')
+    expect(shapeOf(...two('As9d'))).toBe('offHigh')
+    expect(shapeOf(...two('KsTd'))).toBe('offHigh')
+    expect(shapeOf(...two('Ks4d'))).toBe('offLow')
+    expect(shapeOf(...two('8s7d'))).toBe('offLow')
+  })
+
+  it('realises less out of position, and least with weak offsuit hands', () => {
+    expect(realisationFor('offLow', false)).toBeLessThan(realisationFor('offHigh', false))
+    expect(realisationFor('offHigh', false)).toBeLessThan(realisationFor('suited', false))
+    for (const shape of ['pair', 'suited', 'offHigh', 'offLow'] as const) {
+      expect(realisationFor(shape, false)).toBeLessThan(realisationFor(shape, true))
+    }
+  })
+
+  it('flops a set about one time in eight and a half', () => {
+    expect(SET_ON_FLOP).toBeCloseTo(0.1176, 4)
+  })
+
+  it('generates raised spots that leave money behind and are priced correctly', () => {
+    const kinds = new Set<string>()
+    for (let seed = 1; seed <= 24; seed++) {
+      const p = makePreflopSpot(seed * 101, 'raise')
+      kinds.add(p.kind)
+      expect(p.allIn).toBe(false)
+      expect(p.behind).toBeGreaterThan(0)
+      expect(p.toCall).toBeGreaterThan(0)
+      expect(p.toCall).toBeLessThan(p.pot)
+      expect(p.shape).toBe(shapeOf(p.hero[0], p.hero[1]))
+      const v = judgeCall(p)
+      expect(v.close).toBe(CLOSE_PREFLOP_RAISE)
+      expect(v.realisation).toBe(realisationFor(p.shape, p.inPosition))
+      expect(v.equity).toBeCloseTo(Math.min(1, p.equity * v.realisation), 10)
+    }
+    expect(kinds).toEqual(new Set(['defend', 'threeBet', 'coldCall']))
+  })
+
+  it('big blind against a button open: blinds and the open are in the pot', () => {
+    // Find a defend spot against the button and check the money directly.
+    for (let seed = 1; seed < 400; seed++) {
+      const p = makePreflopSpot(seed, 'raise')
+      if (p.kind !== 'defend' || !p.story.includes('button')) continue
+      const open = Number(/raises to \$(\d+)/.exec(p.story)![1])
+      expect(p.pot).toBe(open + 2 + 1)
+      expect(p.toCall).toBe(open - 2)
+      expect(p.inPosition).toBe(false)
+      return
+    }
+    throw new Error('no button defend spot generated')
+  })
+
+  it('turning the adjustment off judges raw equity', () => {
+    const p = makePreflopSpot(7, 'raise')
+    const v = judgeCall(p, { realise: false })
+    expect(v.realisation).toBe(1)
+    expect(v.equity).toBe(p.equity)
+  })
+
+  it('all-in spots are never adjusted', () => {
+    const p = makePreflopSpot(7, 'allIn')
+    const v = judgeCall(p)
+    expect(v.realisation).toBe(1)
+    expect(v.close).toBe(CLOSE)
+  })
+
+  it('nextSpot deals raised spots from the preflopRaise filter', () => {
+    for (let seed = 1; seed <= 8; seed++) {
+      const s = nextSpot(seed, { sides: ['call'], streets: ['preflopRaise'], draws: [] })
+      expect(s.type).toBe('preflop')
+      if (s.type === 'preflop') expect(s.allIn).toBe(false)
+    }
+  })
+})
+
+describe('the realisation table gets the undisputed preflop decisions right', () => {
+  /** A raised preflop spot built by hand: hero's class against a range at a price. */
+  function raised(hand: string, range: RangeWeights, pot: number, toCall: number, inPosition: boolean): PreflopSpot {
+    const hero = canonicalCombo(hand)
+    const equity = equityVsRange(hero, expandToCombos(range, blockersFrom(hero)), [], { trials: 40_000, seed: 3 }).equity
+    return {
+      type: 'preflop', seed: 0, side: 'call', street: 'preflop', draw: null, kind: 'defend', allIn: false,
+      hero, heroClass: hand, shape: shapeOf(hero[0], hero[1]), villainRange: range, rangeLabel: '', rangeSpec: null,
+      story: '', pot, toCall, behind: 190, inPosition, bb: 2, equity,
+    }
+  }
+  const btn = rangeFrom(POSITION_OPENS.BTN!.spec)
+  const utg = rangeFrom(POSITION_OPENS.UTG!.spec)
+
+  // Big blind against a $5 button open: $8 in the middle, $3 to call.
+  it.each(['T8o', 'K4o', 'Q6o', '85s', 'A2o'])('defends %s against a button min-raise', (h) => {
+    expect(judgeCall(raised(h, btn, 8, 3, false)).best).not.toBe('fold')
+  })
+  it.each(['72o', '83o'])('folds %s against a button min-raise', (h) => {
+    expect(judgeCall(raised(h, btn, 8, 3, false)).best).toBe('fold')
+  })
+
+  // Big blind against a $6 under-the-gun open: $9 in the middle, $4 to call.
+  it.each(['22', '65s', 'QTs'])('defends %s against an under-the-gun open', (h) => {
+    expect(judgeCall(raised(h, utg, 9, 4, false)).best).not.toBe('fold')
+  })
+  it.each(['K4o', 'Q8o', 'A5o'])('folds %s against an under-the-gun open', (h) => {
+    expect(judgeCall(raised(h, utg, 9, 4, false)).best).toBe('fold')
+  })
+
+  // Cutoff flatting a $6 under-the-gun open: $9 in the middle, $6 to call.
+  it('flats 99 but not KJo or ATo behind an under-the-gun open', () => {
+    expect(judgeCall(raised('99', utg, 9, 6, true)).best).toBe('call')
+    expect(judgeCall(raised('KJo', utg, 9, 6, true)).best).toBe('fold')
+    expect(judgeCall(raised('ATo', utg, 9, 6, true)).best).toBe('fold')
+  })
+
+  // Button opened to $6, big blind 3-bets to $24: $33 in the middle, $18 to call.
+  it('calls a 3-bet in position with KQs and 99', () => {
+    expect(judgeCall(raised('KQs', topPercent(8), 33, 18, true)).best).toBe('call')
+    expect(judgeCall(raised('99', topPercent(8), 33, 18, true)).best).toBe('call')
   })
 })
