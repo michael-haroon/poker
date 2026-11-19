@@ -74,7 +74,7 @@ export function RangeGrid({
           onMouseDown={() => start(cls)}
           onMouseEnter={() => dragging && paint(cls, dragging)}
           title={`${info.name} · ${comboLabel(live)}${truth ? ` · true weight ${(trueWeight * 100).toFixed(0)}%` : ''}`}
-          className={`relative flex aspect-square select-none flex-col items-center justify-center border text-[9px] leading-none transition-colors ${
+          className={`relative flex aspect-square select-none flex-col items-center justify-center border text-[9px] leading-none max-sm:text-[10px] transition-colors ${
             dead
               ? 'border-transparent bg-slate-low/40 text-bone-faint/40'
               : weight > 0

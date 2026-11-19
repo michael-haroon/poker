@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CardBack, CardRow, PlayingCard } from '../../components/ui/PlayingCard'
 import { RangeGrid } from '../../components/range/RangeGrid'
 import { blockersFrom } from '../../engine/range'
@@ -120,17 +120,21 @@ export default function OddsPage() {
   }, [answer, spot, betOptions, submit, deal])
 
   return (
-    <main className="mx-auto flex max-w-[1120px] flex-col gap-6 px-5 py-8">
-      <header className="flex flex-wrap items-end justify-between gap-4">
+    <main className="mx-auto flex max-w-[1120px] flex-col gap-4 px-4 pt-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:gap-6 sm:px-5 sm:py-8">
+      <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
         <div>
-          <h1 className="text-[30px] leading-none font-semibold tracking-tight text-bone">The price</h1>
-          <p className="mt-2 max-w-[66ch] text-[13px] text-bone-dim">
+          <h1 className="text-[24px] leading-none font-semibold tracking-tight text-bone sm:text-[30px]">The price</h1>
+          {/* On a phone the drill itself has to be on the first screen. */}
+          <p className="mt-2 hidden max-w-[66ch] text-[13px] text-bone-dim sm:block">
             Bet enough that calling with a draw is a mistake. Call with a draw only when the price is right.
             One number decides both, and this is practice at seeing it without doing the sums.
           </p>
         </div>
         <nav className="flex items-center gap-4 text-[12px]">
-          <Link href="/" className="text-bone-dim underline decoration-rail underline-offset-2 hover:text-bone">
+          <Link
+            href="/"
+            className="-my-3.5 py-3.5 text-bone-dim underline decoration-rail underline-offset-2 hover:text-bone"
+          >
             Reads trainer
           </Link>
         </nav>
@@ -179,9 +183,30 @@ export default function OddsPage() {
 
 function Filters() {
   const odds = useOdds()
+  const [open, setOpen] = useState(false)
   const preflopOnlyBet = odds.sides.length === 1 && odds.sides[0] === 'bet'
+  const summary = [
+    odds.sides.length === 2 ? 'Both sides' : odds.sides[0] === 'bet' ? 'Betting' : 'Calling',
+    odds.streets.map((st) => FILTER_LABEL[st]).join(', '),
+    odds.draws.length === DRAW_KINDS.length ? 'all draws' : `${odds.draws.length} draws`,
+  ].join(' · ')
   return (
-    <div className="flex flex-wrap items-start gap-x-8 gap-y-3 border-y border-rail-soft py-3">
+    <div className="border-y border-rail-soft">
+      {/* Phones get the filters folded away, so the spot is on the first screen. */}
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex min-h-11 w-full items-center justify-between gap-3 text-left sm:hidden"
+      >
+        <span className="w-condensed truncate text-[12px] text-bone-dim">
+          <span className="tracking-wide text-bone-faint uppercase">Filters</span> {summary}
+        </span>
+        <span aria-hidden className="text-[12px] text-bone-faint">
+          {open ? 'Hide' : 'Change'}
+        </span>
+      </button>
+      <div className={`${open ? 'flex' : 'hidden'} flex-wrap items-start gap-x-8 gap-y-3 pb-3 sm:flex sm:py-3`}>
       <FilterGroup label="Side">
         {(['bet', 'call'] as Side[]).map((s) => (
           <Chip key={s} selected={odds.sides.includes(s)} onClick={() => odds.toggle('sides', s)}>
@@ -219,6 +244,7 @@ function Filters() {
         ))}
       </FilterGroup>
       <p className="w-condensed self-end text-[11px] text-bone-faint">Changes apply from the next hand.</p>
+      </div>
     </div>
   )
 }
@@ -251,7 +277,7 @@ function Chip({
       onClick={onClick}
       title={title}
       aria-pressed={selected}
-      className={`rounded-[var(--radius-control)] border px-2.5 py-1 text-[12px] transition-colors ${
+      className={`rounded-[var(--radius-control)] border px-2.5 py-1 text-[12px] transition-colors pointer-coarse:min-h-11 pointer-coarse:px-3 pointer-coarse:text-[13px] ${
         selected ? 'border-bone-faint bg-slate-high text-bone' : 'border-rail-soft text-bone-dim hover:border-rail'
       } ${muted ? 'opacity-50' : ''}`}
     >
@@ -270,7 +296,7 @@ function SpotView({ spot, revealed }: { spot: Spot; revealed: boolean }) {
   const heroLabel = heroDraws ? spot.drawLabel : spot.madeLabel
   const villainLabel = heroDraws ? spot.madeLabel : spot.drawLabel
   return (
-    <div className="table-well flex flex-col gap-5 rounded-[var(--radius-plate)] px-6 py-5">
+    <div className="table-well flex flex-col gap-4 rounded-[var(--radius-plate)] px-3 py-4 sm:gap-5 sm:px-6 sm:py-5">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <span className="w-condensed text-[12px] font-semibold tracking-[0.12em] text-bone-dim uppercase">
           {STREET_LABEL[spot.street]} · {spot.side === 'bet' ? 'You are betting' : 'You are facing a bet'}
@@ -347,7 +373,7 @@ function HandBox({
 function PreflopView({ spot }: { spot: PreflopSpot }) {
   const blockers = useMemo(() => blockersFrom(spot.hero), [spot.hero])
   return (
-    <div className="table-well flex flex-col gap-5 rounded-[var(--radius-plate)] px-6 py-5">
+    <div className="table-well flex flex-col gap-4 rounded-[var(--radius-plate)] px-3 py-4 sm:gap-5 sm:px-6 sm:py-5">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <span className="w-condensed text-[12px] font-semibold tracking-[0.12em] text-bone-dim uppercase">
           Preflop · You are {PREFLOP_KIND_LABELS[spot.kind].toLowerCase()}
@@ -368,7 +394,9 @@ function PreflopView({ spot }: { spot: PreflopSpot }) {
           <HandBox who="You" cards={spot.hero} label={spot.heroClass} shown />
           <p className="text-[13px] text-bone-dim">
             You put them on <span className="text-bone">{spot.rangeLabel}</span>
-            {spot.rangeSpec ? <>: {spot.rangeSpec}</> : null}. It is shown on the right.
+            {spot.rangeSpec ? <>: {spot.rangeSpec}</> : null}. It is shown{' '}
+            <span className="md:hidden">below</span>
+            <span className="hidden md:inline">on the right</span>.
           </p>
           <p className="text-[14px] text-bone">
             {spot.allIn
@@ -393,11 +421,11 @@ function PreflopView({ spot }: { spot: PreflopSpot }) {
 function CallActions({ spot, onAnswer }: { spot: Spot; onAnswer: (c: CallAnswer) => void }) {
   const toCall = spot.type === 'preflop' ? spot.toCall : spot.facing
   return (
-    <div className="flex flex-wrap gap-2">
-      <ActionButton onClick={() => onAnswer('fold')} hint="F">
+    <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+      <ActionButton onClick={() => onAnswer('fold')} hint="F" big>
         Fold
       </ActionButton>
-      <ActionButton onClick={() => onAnswer('call')} hint="C" primary>
+      <ActionButton onClick={() => onAnswer('call')} hint="C" primary big>
         Call {money(toCall)}
       </ActionButton>
     </div>
@@ -441,7 +469,7 @@ function BetActions({
   const customOk = Number.isFinite(customAmount) && customAmount > 0
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap gap-2">
+      <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
         <ActionButton onClick={() => onBet(0)} hint="X">
           Check
         </ActionButton>
@@ -461,21 +489,23 @@ function BetActions({
         <label className="w-condensed text-[12px] text-bone-dim" htmlFor="custom-bet">
           Or bet
         </label>
-        <div className="flex items-center rounded-[var(--radius-control)] border border-rail-soft bg-slate-low px-2 focus-within:border-rail">
+        <div className="flex min-h-11 items-center rounded-[var(--radius-control)] border border-rail-soft bg-slate-low px-2 focus-within:border-rail sm:min-h-0">
           <span className="text-[13px] text-bone-faint">$</span>
+          {/* 16px on phones: iOS zooms the whole page into any smaller input. */}
           <input
             id="custom-bet"
             inputMode="numeric"
+            enterKeyHint="go"
             value={custom}
             onChange={(e) => setCustom(e.target.value.replace(/[^\d]/g, ''))}
-            className="tnum w-20 bg-transparent px-1 py-1.5 text-[13px] text-bone outline-none"
+            className="tnum w-24 self-stretch bg-transparent px-1 py-1.5 text-[16px] text-bone outline-none sm:w-20 sm:text-[13px]"
             placeholder={String(Math.round(spot.pot / 2))}
           />
         </div>
         <button
           type="submit"
           disabled={!customOk}
-          className="rounded-[var(--radius-control)] border border-rail px-3 py-1.5 text-[13px] text-bone transition-colors hover:border-bone-faint disabled:opacity-40"
+          className="min-h-11 rounded-[var(--radius-control)] border border-rail px-4 py-1.5 text-[13px] text-bone transition-colors hover:border-bone-faint disabled:opacity-40 sm:min-h-0 sm:px-3"
         >
           Bet
         </button>
@@ -489,17 +519,20 @@ function ActionButton({
   onClick,
   hint,
   primary,
+  big,
 }: {
   children: React.ReactNode
   onClick: () => void
   hint?: string
   primary?: boolean
+  /** Taller on phones, for the two-button call or fold. */
+  big?: boolean
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`tnum flex items-center gap-2 rounded-[var(--radius-control)] border px-4 py-2.5 text-[14px] font-medium transition-colors ${
+      className={`tnum flex min-h-11 items-center justify-center gap-2 rounded-[var(--radius-control)] border px-4 py-2.5 text-[14px] font-medium transition-colors max-sm:px-2 sm:justify-start ${big ? 'max-sm:min-h-14 max-sm:text-[16px]' : ''} ${
         primary
           ? 'border-bone-faint bg-bone text-slate hover:bg-white'
           : 'border-rail bg-slate-high text-bone hover:border-bone-faint'
@@ -507,7 +540,10 @@ function ActionButton({
     >
       <span>{children}</span>
       {hint ? (
-        <kbd aria-hidden className={`w-condensed text-[10px] ${primary ? 'text-slate/60' : 'text-bone-faint'}`}>
+        <kbd
+          aria-hidden
+          className={`w-condensed text-[10px] pointer-coarse:hidden ${primary ? 'text-slate/60' : 'text-bone-faint'}`}
+        >
           {hint}
         </kbd>
       ) : null}
@@ -520,21 +556,25 @@ function ActionButton({
 // ---------------------------------------------------------------------------
 
 function FeedbackView({ spot, answer, onNext }: { spot: Spot; answer: Answer; onNext: () => void }) {
+  const next = useRef<HTMLButtonElement>(null)
+  // Focus for Enter on a keyboard, but never scroll: on a phone the button is
+  // pinned to the bottom, and scrolling to it would push the verdict off screen.
+  useEffect(() => next.current?.focus({ preventScroll: true }), [])
   return (
-    <div className="flex flex-col gap-4 rounded-[var(--radius-plate)] border border-rail-soft px-5 py-4">
+    <div className="flex flex-col gap-4 rounded-[var(--radius-plate)] border border-rail-soft px-4 pt-4 sm:px-5 sm:pb-4">
       {answer.kind === 'call' ? (
         <CallFeedback spot={spot} choice={answer.choice} />
       ) : (
         <BetFeedback spot={spot as PostflopSpot} amount={answer.amount} />
       )}
-      <div>
+      <div className="sticky bottom-0 -mx-4 bg-slate px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] sm:static sm:mx-0 sm:bg-transparent sm:p-0">
         <button
+          ref={next}
           type="button"
           onClick={onNext}
-          autoFocus
-          className="rounded-[var(--radius-control)] border border-bone-faint bg-bone px-4 py-2 text-[14px] font-medium text-slate transition-colors hover:bg-white"
+          className="min-h-14 w-full rounded-[var(--radius-control)] border border-bone-faint bg-bone px-4 py-2 text-[16px] font-medium text-slate transition-colors hover:bg-white sm:min-h-11 sm:w-auto sm:text-[14px]"
         >
-          Next hand <kbd className="w-condensed ml-1 text-[10px] text-slate/60">↵</kbd>
+          Next hand <kbd className="w-condensed ml-1 text-[10px] text-slate/60 pointer-coarse:hidden">↵</kbd>
         </button>
       </div>
     </div>

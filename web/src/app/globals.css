@@ -50,7 +50,20 @@
     height: 100%;
   }
 
+  html {
+    /* Overscroll on a phone shows the page colour, not a white flash. */
+    background-color: var(--color-slate);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
   body {
+    /* viewport-fit=cover puts the page under the notch and the home indicator
+       when installed to the home screen; pad it back out. The bottom inset is
+       left to each page, so a pinned bar can sit flush on it. */
+    padding-top: env(safe-area-inset-top);
+    padding-right: env(safe-area-inset-right);
+    padding-left: env(safe-area-inset-left);
     background-color: var(--color-slate);
     color: var(--color-bone);
     font-family: var(--font-sans);
@@ -68,6 +81,16 @@
   button {
     font: inherit;
     color: inherit;
+  }
+
+  /* No double-tap zoom delay and no grey flash on tap: the buttons have their own states. */
+  button,
+  a,
+  input,
+  label,
+  summary {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
   }
 }
 
