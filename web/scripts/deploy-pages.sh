@@ -16,7 +16,7 @@ gated() {
   # Access answers an unauthenticated request with a redirect to the team's
   # login at <team>.cloudflareaccess.com. Anything else means the site is open.
   local url="$1" code location
-  read -r code location < <(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$url")
+  read -r code location < <(curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' "$url")
   if [[ "$code" =~ ^30[0-9]$ && "$location" == *".cloudflareaccess.com/"* ]]; then
     echo "gated: $url"
   else
