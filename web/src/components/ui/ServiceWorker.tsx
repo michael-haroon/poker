@@ -3,7 +3,8 @@
 import { useEffect } from 'react'
 
 /**
- * Registers the offline service worker in production builds, and asks the
+ * Marks the app as started (for the startup check in the page head),
+ * registers the offline service worker in production builds, and asks the
  * browser not to evict this origin's storage, so drill progress outlives a
  * full phone.
  *
@@ -12,6 +13,10 @@ import { useEffect } from 'react'
  */
 export function ServiceWorker() {
   useEffect(() => {
+    // The app is running: stand down the startup check in the page head.
+    const w = window as Window & { __readsStarted?: boolean }
+    w.__readsStarted = true
+    document.getElementById('boot-check')?.remove()
     if (process.env.NODE_ENV !== 'production') return
     if (!('serviceWorker' in navigator)) return
     navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).catch(() => {

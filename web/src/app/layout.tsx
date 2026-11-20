@@ -4,6 +4,7 @@ import type { Metadata, Viewport } from 'next'
 import '@fontsource-variable/archivo/wdth.css'
 import './globals.css'
 import { ServiceWorker } from '../components/ui/ServiceWorker'
+import { BOOT_CHECK } from './boot-check'
 
 export const metadata: Metadata = {
   title: 'Reads — poker player-type trainer',
@@ -38,6 +39,10 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
+      <head>
+        {/* Runs before the app's own scripts, so a failed start says why. */}
+        <script dangerouslySetInnerHTML={{ __html: BOOT_CHECK }} />
+      </head>
       <body className="min-h-screen antialiased">
         {children}
         <ServiceWorker />
