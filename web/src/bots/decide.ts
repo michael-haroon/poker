@@ -334,12 +334,15 @@ function postflopDist(combo: ComboIndex, ctx: DecisionContext): ActionDist {
     if (strongDraw) fold *= 1 - 0.25 * wetness
     else if (strength >= 0.3 && strength <= 0.7) fold *= 1 + 0.3 * wetness
 
+    // Bluff-raising is its own tendency: plenty of players bluff-bet when checked
+    // to but only ever raise with a hand. Unset, it follows the bluffing tendency.
+    const raiseBluff = params.raiseBluffFreq ?? params.bluffFreq
     let raise = params.raiseVsBet * RAISE_WEIGHT[bucket] * m.aggression
-    if (bucket === 'air' || bucket === 'weakDraw') raise *= params.bluffFreq * m.bluff
+    if (bucket === 'air' || bucket === 'weakDraw') raise *= raiseBluff * m.bluff
     // Raising a draw is a semi-bluff, so it belongs to the bluffing tendency too.
     // Without this a rock check-raises flush draws, which flatly contradicts the
     // read the app is teaching: when a passive player raises, believe them.
-    else if (bucket === 'strongDraw') raise *= 0.3 + 0.7 * params.bluffFreq * m.bluff
+    else if (bucket === 'strongDraw') raise *= 0.3 + 0.7 * raiseBluff * m.bluff
     else {
       // Within a made-hand bucket, a value raise concentrates on the top of it.
       // Bucket alone cannot express that: on K-7-2 there are 120 top-pair combos
@@ -349,7 +352,7 @@ function postflopDist(combo: ComboIndex, ctx: DecisionContext): ActionDist {
       // two pair, overpairs and ace-king, and explicitly not middle pair.
       // Selectivity follows the bluffing tendency: players who never bluff also
       // do not raise thin.
-      const selectivity = 2 + 8 * (1 - clamp01(params.bluffFreq * m.bluff))
+      const selectivity = 2 + 8 * (1 - clamp01(raiseBluff * m.bluff))
       raise *= Math.pow(handStrength, selectivity)
     }
     if (!node.inPosition) raise *= params.checkRaise
@@ -358,7 +361,10 @@ function postflopDist(combo: ComboIndex, ctx: DecisionContext): ActionDist {
     fold = clamp(fold, 0, 1 - raise)
     if (params.raiseVsBet < 0.1 && (bucket === 'nuts' || bucket === 'twoPairPlus')) {
       reasons.push('passive: a raise here means a big hand')
+    } else if (raiseBluff < 0.05) {
+      reasons.push('never raises without a hand')
     }
+    if (!node.inPosition && params.checkRaise > 1) reasons.push('checks strong hands to check-raise')
     if (pressure > 0.4 && params.betSizeSensitivity > 0.6) reasons.push('folds more to an overbet')
 
     return {
@@ -397,6 +403,19 @@ function postflopDist(combo: ComboIndex, ctx: DecisionContext): ActionDist {
   // Texture: bluffing into a wet board is worse, value betting it is better.
   if (strength < 0.3) betProb *= 1 - 0.35 * wetness
   else betProb *= 1 + 0.15 * wetness
+
+  // Stabbing: some players bet almost anything once everyone has checked to
+  // them, reading the checks as weakness. It is a floor on betting, not a
+  // multiplier on bluffing, because the trait is about the spot rather than the
+  // hand. It applies to every holding (a stabber who checked back top pair would
+  // make their checks the strong part of their range), and monsters still keep
+  // their slowplay share.
+  const stab = params.stabWhenCheckedAround ?? 0
+  if (stab > 0 && node.checkedAround) {
+    const floor = bucket === 'nuts' || bucket === 'twoPairPlus' ? stab * (1 - params.slowplay) : stab
+    betProb = Math.max(betProb, floor)
+    reasons.push('bets when everyone checks to them')
+  }
 
   betProb = clamp01(betProb)
 

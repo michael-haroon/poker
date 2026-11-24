@@ -32,7 +32,7 @@ function node(facing: number, pot: number): DecisionNode {
     street: 'flop', position: 'BB', posGroup: 'BB', inPosition: false, playersInHand: 4,
     limpers: 0, raisesBefore: 1, callersAfterRaise: 2, facingBet: facing, pot, stack: 320,
     committed: 5, currentBet: facing + 5, minRaiseTo: (facing + 5) * 2, maxRaiseTo: 325,
-    potType: 'srp', wasAggressor: false, betPreviousStreet: false, facingPreviousAggressor: true,
+    potType: 'srp', wasAggressor: false, betPreviousStreet: false, facingPreviousAggressor: true, checkedAround: false, prevStreetCheckedThrough: false,
     board, spr: 320 / pot, bb: 2,
     legal: { canFold: true, canCheck: false, canCall: true, callAmount: facing, canBet: false, canRaise: true, minRaiseTo: (facing + 5) * 2, maxRaiseTo: 325, raiseIsAllin: false },
   }

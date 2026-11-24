@@ -49,6 +49,9 @@ export default function SetupPage() {
           </p>
         </div>
         <nav className="flex items-center gap-4 text-[12px]">
+          <Link href="/build" className="text-bone-dim underline decoration-rail underline-offset-2 hover:text-bone">
+            Range builder
+          </Link>
           <Link href="/odds" className="text-bone-dim underline decoration-rail underline-offset-2 hover:text-bone">
             Pot odds drill
           </Link>

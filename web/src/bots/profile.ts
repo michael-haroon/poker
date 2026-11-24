@@ -124,6 +124,13 @@ export interface PostflopStreetParams {
   callDownFactor: number
   /** How strongly bet size correlates with hand strength. 0 = no sizing tell. */
   sizeTell: number
+  /** Multiplier on raising with air and draws. Unset = same as bluffFreq. */
+  raiseBluffFreq?: number
+  /**
+   * P(betting a weak hand) when every player before them on this street checked.
+   * Unset or 0 = no extra stabbing beyond betWhenCheckedTo.
+   */
+  stabWhenCheckedAround?: number
 }
 
 export interface GearParams {
@@ -155,6 +162,8 @@ export interface Profile {
   topUpBelowBb: number | null
   /** Set when the profile was derived from a real player in the notebook. */
   realPlayerId?: string
+  /** Named tells layered on the archetype, by trait id. See traits.ts. */
+  traits?: readonly string[]
   avatarSeed: number
 }
 
@@ -227,6 +236,7 @@ export function cloneProfile(p: Profile): Profile {
     },
     showdown: { ...p.showdown },
     gears: { ...p.gears },
+    ...(p.traits ? { traits: [...p.traits] } : {}),
   }
 }
 

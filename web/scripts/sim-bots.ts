@@ -19,6 +19,9 @@ import { summariseProfile, ARCHETYPE_LABELS, type Archetype, type Profile } from
 import { aggressionProb, effectivePfr, effectiveVpip } from '../src/bots/decide'
 import { cachedPercentileRank } from '../src/engine/ranking'
 import { classOfCombo, comboIndex } from '../src/engine/hand-classes'
+import { TRAIT_IDS, TRAITS, withTraits } from '../src/bots/traits'
+import { BUCKET_STRENGTH } from '../src/bots/profile'
+import { analyseBoard, bucketOf } from '../src/engine/board'
 
 const HANDS = Number(process.argv[2] ?? 20_000)
 const CONFIG: TableConfig = { seats: 9, sb: 1, bb: 2, minBuyIn: 40, maxBuyIn: 500 }
@@ -490,6 +493,93 @@ if (failures.length > 0) {
   }
 }
 
-const total = failures.length + playbookFailures
+// ---------------------------------------------------------------------------
+// Traits: sampled play must match the stated distribution in the spots each
+// trait changes, or the range builder's true ranges are wrong for traited bots.
+// ---------------------------------------------------------------------------
+
+const TRAIT_CONFIG: TableConfig = { seats: 6, sb: 1, bb: 2, minBuyIn: 40, maxBuyIn: 500 }
+const traitProfiles: Profile[] = TRAIT_IDS.map((id, i) => {
+  // Loose bases, so the postflop spots come up often enough to measure.
+  const base: Archetype = (['LP', 'LAG', 'MANIAC', 'TAG'] as Archetype[]).find((a) => !TRAITS[id].notFor.includes(a))!
+  return withTraits(makeProfile(base, 9000 + i * 131, { name: id, id: `t${i}` }), [id])
+})
+type Spot = 'checkedAround' | 'facingBet' | 'strongCheckedTo'
+const traitCounts = traitProfiles.map(() => ({
+  checkedAround: { n: 0, sampled: 0, stated: 0 },
+  facingBet: { n: 0, sampled: 0, stated: 0 },
+  strongCheckedTo: { n: 0, sampled: 0, stated: 0 },
+}))
+const traitFailures: string[] = []
+const traitHands = Math.max(4000, HANDS)
+
+for (let hand = 0; hand < traitHands; hand++) {
+  // Six at a time, rotating through the traited bots so each meets the others.
+  const seatsIdx = Array.from({ length: 6 }, (_, k) => (hand + k) % traitProfiles.length)
+  const seats: SeatSetup[] = seatsIdx.map((pi) => ({ playerId: traitProfiles[pi]!.id, stack: 200 }))
+  let { state } = createHand({
+    handId: `t${hand}`,
+    seed: hand * 7919 + 3,
+    config: TRAIT_CONFIG,
+    seats,
+    buttonSeat: hand % 6,
+    revealAll: true,
+  })
+  let guard = 0
+  while (state.street !== 'complete') {
+    if (guard++ > 300) throw new Error(`trait hand ${hand} did not terminate`)
+    const seatIndex = state.actingSeat!
+    const pi = seatsIdx[seatIndex]!
+    const { action, dist, node } = decideForSeat(state, seatIndex, traitProfiles[pi]!, 'steady', rng)
+    if (node.street !== 'preflop') {
+      const aggressed = action.type === 'bet' || action.type === 'raise' ? 1 : 0
+      const c = traitCounts[pi]!
+      const hole = state.seats[seatIndex]!.holeCards!
+      const strength = BUCKET_STRENGTH[bucketOf(analyseBoard(node.board), comboIndex(hole[0], hole[1]))]
+      const add = (spot: Spot) => {
+        c[spot].n++
+        c[spot].sampled += aggressed
+        c[spot].stated += aggressionProb(dist)
+      }
+      if (node.facingBet > 0) add('facingBet')
+      else if (node.checkedAround) add('checkedAround')
+      if (node.facingBet === 0 && strength >= 0.9) add('strongCheckedTo')
+    }
+    state = applyAction(state, action).state
+  }
+}
+
+console.log('\nTRAITS: sampled aggression vs stated, in the spots each trait changes')
+console.log('trait            checked-around      facing a bet     monster, checked to')
+for (let i = 0; i < traitProfiles.length; i++) {
+  const p = traitProfiles[i]!
+  const c = traitCounts[i]!
+  const cell = (spot: Spot) => {
+    const x = c[spot]
+    if (x.n === 0) return '-'.padStart(18)
+    return `${pct(x.sampled, x.n)}/${pct(x.stated, x.n)} n=${x.n}`.padStart(18)
+  }
+  console.log(`${p.name.padEnd(15)}${cell('checkedAround')}${cell('facingBet')}${cell('strongCheckedTo')}`)
+  for (const spot of ['checkedAround', 'facingBet', 'strongCheckedTo'] as Spot[]) {
+    const x = c[spot]
+    if (x.n < 200) continue
+    const measured = x.sampled / x.n
+    const stated = x.stated / x.n
+    const se = Math.sqrt(Math.max(1e-6, stated * (1 - stated)) / x.n)
+    const tolerance = Math.max(0.02, 3 * se)
+    if (Math.abs(measured - stated) > tolerance) {
+      traitFailures.push(`${p.name} ${spot}: sampled ${(measured * 100).toFixed(1)}% vs stated ${(stated * 100).toFixed(1)}% over ${x.n}`)
+    }
+  }
+}
+// The traits must also do what they say at the table, not just in unit tests.
+const byName = (id: string) => traitCounts[traitProfiles.findIndex((p) => p.name === id)]!
+const stab = byName('stabber').checkedAround
+if (stab.n >= 200 && stab.sampled / stab.n < 0.5) traitFailures.push(`stabber bets only ${pct(stab.sampled, stab.n).trim()} when checked around`)
+const trap = byName('trapper').strongCheckedTo
+if (trap.n >= 100 && trap.sampled / trap.n > 0.6) traitFailures.push(`trapper bets ${pct(trap.sampled, trap.n).trim()} of monsters when checked to`)
+for (const f of traitFailures) console.log(`  FAIL ${f}`)
+
+const total = failures.length + playbookFailures + traitFailures.length
 console.log(total === 0 ? '\nALL CHECKS PASS\n' : `\n${total} CHECKS FAILED\n`)
 process.exit(total === 0 ? 0 : 1)

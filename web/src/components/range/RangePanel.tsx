@@ -37,7 +37,6 @@ export function RangePanel({
   /** How many times this villain has acted in this hand. */
   actionsTaken: number
 }) {
-  const [topPct, setTopPct] = useState(25)
   const blockers = useMemo(() => blockersFrom(heroCards, board), [heroCards, board])
   const expanded = useMemo(() => expandToCombos(value, blockers), [value, blockers])
   const count = comboCount(expanded)
@@ -81,35 +80,7 @@ export function RangePanel({
 
       {!submitted ? (
         <>
-          <div className="flex items-center gap-2">
-            <label className="w-condensed shrink-0 text-[11px] text-bone-dim" htmlFor="top-pct">
-              Top {topPct}%
-            </label>
-            <input
-              id="top-pct"
-              type="range"
-              min={2}
-              max={100}
-              value={topPct}
-              onChange={(e) => {
-                const p = Number(e.target.value)
-                setTopPct(p)
-                apply(topPercent(p))
-              }}
-              className="h-1 w-full cursor-pointer appearance-none rounded bg-rail-soft accent-amber"
-            />
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {Object.entries(POSITION_OPENS).map(([pos, spec]) => (
-              <PresetChip key={pos} label={pos} onClick={() => apply(rangeFrom(spec.spec))} />
-            ))}
-            <PresetChip label="station calls" onClick={() => apply(rangeFrom(STATION_CALL))} />
-            <PresetChip label="loose-aggressive" onClick={() => apply(rangeFrom(LAG_WIDE))} />
-            <PresetChip label="rock opens" onClick={() => apply(rangeFrom(TP_EARLY))} />
-            <PresetChip label="stacks off" onClick={() => apply(rangeFrom(TIGHT_STACKOFF))} />
-            <PresetChip label="clear" onClick={() => apply(emptyRange())} />
-          </div>
+          <RangePresets onApply={apply} />
 
           <button
             type="button"
@@ -126,6 +97,47 @@ export function RangePanel({
         </p>
       )}
     </div>
+  )
+}
+
+/**
+ * Quick starting points for a read: a top-N% slider and common ranges. Painting
+ * from one of these and then trimming is how ranges get built at a real table.
+ */
+export function RangePresets({ onApply, id = 'top-pct' }: { onApply: (r: RangeWeights) => void; id?: string }) {
+  const [topPct, setTopPct] = useState(25)
+  return (
+    <>
+      <div className="flex items-center gap-2">
+        <label className="w-condensed shrink-0 text-[11px] text-bone-dim" htmlFor={id}>
+          Top {topPct}%
+        </label>
+        <input
+          id={id}
+          type="range"
+          min={2}
+          max={100}
+          value={topPct}
+          onChange={(e) => {
+            const p = Number(e.target.value)
+            setTopPct(p)
+            onApply(topPercent(p))
+          }}
+          className="h-1 w-full cursor-pointer appearance-none rounded bg-rail-soft accent-amber"
+        />
+      </div>
+
+      <div className="flex flex-wrap gap-1.5">
+        {Object.entries(POSITION_OPENS).map(([pos, spec]) => (
+          <PresetChip key={pos} label={pos} onClick={() => onApply(rangeFrom(spec.spec))} />
+        ))}
+        <PresetChip label="station calls" onClick={() => onApply(rangeFrom(STATION_CALL))} />
+        <PresetChip label="loose-aggressive" onClick={() => onApply(rangeFrom(LAG_WIDE))} />
+        <PresetChip label="rock opens" onClick={() => onApply(rangeFrom(TP_EARLY))} />
+        <PresetChip label="stacks off" onClick={() => onApply(rangeFrom(TIGHT_STACKOFF))} />
+        <PresetChip label="clear" onClick={() => onApply(emptyRange())} />
+      </div>
+    </>
   )
 }
 

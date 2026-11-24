@@ -110,6 +110,14 @@ try {
   const w = await again.evaluate(() => ({ n: window.__workers, errors: window.__workerErrors }))
   check(w.n > 0 && w.errors.length === 0, `equity worker starts offline (${w.n} started, errors: ${w.errors.join('; ') || 'none'})`)
 
+  // The range builder: page loads from cache and deals a hand.
+  await again.goto(`${BASE}/build/`)
+  const deal = again.getByRole('button', { name: /^Deal$/ })
+  await deal.click({ timeout: 5000 }).catch(() => {})
+  await again.waitForTimeout(2000)
+  const dealt = await again.getByLabel('Hand range grid').first().isVisible().catch(() => false)
+  check(dealt, 'range builder deals offline')
+
   check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`)
 } finally {
   await browser.close()

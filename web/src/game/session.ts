@@ -67,6 +67,21 @@ export interface SessionConfig {
    * there are redealt, so the spot is one a solid player actually reaches.
    */
   startStreet?: Street
+  /**
+   * Deal only seats 0..dealtSeats-1 and sit the rest out, for short-handed drills
+   * on a six- or nine-seat table. Unset deals every seat.
+   */
+  dealtSeats?: number
+}
+
+/**
+ * Anything that wants to watch the same bot actions the trackers see, with the
+ * node each bot actually faced. The range builder uses it for its "assume
+ * nothing" baseline.
+ */
+export interface ActionObserver {
+  onBoard(cards: readonly Card[]): void
+  observe(seatIndex: number, action: Action, node: DecisionNode, mode: Mode, nodeId: number): void
 }
 
 export interface HeroDecision {
@@ -174,8 +189,13 @@ export class Session {
    * Positions run from one seat left of the button, so hero at seat H holds
    * positionOrder[k] when button = H - 1 - k.
    */
+  /** How many seats are dealt in. They are always seats 0..n-1. */
+  get dealtSeats(): number {
+    return Math.min(this.config.config.seats, Math.max(2, this.config.dealtSeats ?? this.config.config.seats))
+  }
+
   private buttonForHeroPosition(position: Position): number {
-    const n = this.config.config.seats
+    const n = this.dealtSeats
     const order = positionOrder(n)
     const k = order.indexOf(position)
     if (k < 0) throw new Error(`position ${position} does not exist at a ${n}-handed table`)
@@ -194,13 +214,15 @@ export class Session {
       // fixed configuration rather than one fixed position.
       this.rotateOpponents()
     } else {
-      this.buttonSeat = (this.buttonSeat + 1) % this.config.config.seats
+      this.buttonSeat = (this.buttonSeat + 1) % this.dealtSeats
     }
 
+    const dealt = this.dealtSeats
     const seats: SeatSetup[] = this.seats.map((s) => ({
       playerId: this.isHero(s.seatIndex) ? 'hero' : s.profile.id,
       stack: s.stack,
       isHero: this.isHero(s.seatIndex),
+      sittingOut: s.seatIndex >= dealt,
     }))
     const seed = (this.config.seed * 1_000_003 + this.handNumber * 104_729) | 0
     return new HandController(this, seats, seed)
@@ -212,7 +234,7 @@ export class Session {
    * where they are sitting changes.
    */
   private rotateOpponents(): void {
-    const others = this.seats.filter((s) => !this.isHero(s.seatIndex))
+    const others = this.seats.filter((s) => !this.isHero(s.seatIndex) && s.seatIndex < this.dealtSeats)
     if (others.length < 2) return
     const carried = others.map((s) => ({ profile: s.profile, stack: s.stack, modeState: s.modeState, transitions: s.transitions }))
     for (let i = 0; i < others.length; i++) {
@@ -282,6 +304,8 @@ export class HandController {
   private rng: Rng
   /** Bot decisions this hand, for the dev inspector and review. */
   readonly botDecisions: { seat: number; decision: BotDecision }[] = []
+  /** Extra watchers fed exactly what the trackers are fed. Add before advancing. */
+  readonly observers: ActionObserver[] = []
 
   constructor(session: Session, seats: readonly SeatSetup[], seed: number) {
     this.session = session
@@ -358,6 +382,7 @@ export class HandController {
     // normalised it to, so bet and raise cannot drift apart.
     const record = applied.state.history[applied.state.history.length - 1]!
     this.trackers.observe(seatIndex, record.action, decision.node, mode, nodeId)
+    for (const o of this.observers) o.observe(seatIndex, record.action, decision.node, mode, nodeId)
     this.state = applied.state
     this.queued.push(...applied.events)
     this.syncBoard()
@@ -435,6 +460,7 @@ export class HandController {
     if (this.state.board.length > this.lastBoardLength) {
       const fresh = this.state.board.slice(this.lastBoardLength)
       this.trackers.onBoard(fresh)
+      for (const o of this.observers) o.onBoard(fresh)
       this.lastBoardLength = this.state.board.length
     }
   }

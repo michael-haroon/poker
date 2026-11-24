@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef } from 'react'
 import { CLASS_INFO, COMBOS_OF_CLASS, NUM_CLASSES, RANKS_HI_LIST } from './grid-data'
 import type { Blockers, RangeWeights } from '../../engine/range'
 import { COMBO_HI, COMBO_LO } from '../../engine/hand-classes'
@@ -21,6 +21,7 @@ export function RangeGrid({
   truth,
   readOnly,
   brush = 1,
+  highlight,
 }: {
   value: RangeWeights
   onChange?: (next: RangeWeights) => void
@@ -30,30 +31,73 @@ export function RangeGrid({
   readOnly?: boolean
   /** Weight applied when painting. */
   brush?: number
+  /** A class to ring, such as the hand the player actually held. */
+  highlight?: number | null
 }) {
-  const [dragging, setDragging] = useState<null | 'on' | 'off'>(null)
+  const dragMode = useRef<null | 'on' | 'off'>(null)
   const touched = useRef<Set<number>>(new Set())
+  // The latest painted range during a drag. A fast swipe crosses several cells
+  // before React re-renders, so painting from the `value` prop would drop all but
+  // the last of them.
+  const working = useRef<RangeWeights | null>(null)
 
   const liveCombos = useMemo(() => comboCountsPerClass(blockers), [blockers])
+  const editable = !!onChange && !readOnly
 
   const paint = useCallback(
     (cls: number, mode: 'on' | 'off') => {
-      if (!onChange || readOnly) return
+      if (!editable || liveCombos[cls] === 0) return
       if (touched.current.has(cls)) return
       touched.current.add(cls)
-      const next = new Float32Array(value)
+      const next = new Float32Array(working.current ?? value)
       next[cls] = mode === 'on' ? brush : 0
-      onChange(next)
+      working.current = next
+      onChange!(next)
     },
-    [onChange, readOnly, value, brush],
+    [editable, onChange, value, brush, liveCombos],
   )
 
-  const start = (cls: number) => {
-    if (readOnly) return
+  const toggle = (cls: number) => {
+    if (!editable || liveCombos[cls] === 0) return
+    const next = new Float32Array(value)
+    next[cls] = value[cls]! > 0 ? 0 : brush
+    onChange!(next)
+  }
+
+  /** The cell under a pointer. Touch pointers stay bound to the cell they started
+   * on, so the target is useless mid-swipe; hit-test the coordinates instead. */
+  const cellAt = (x: number, y: number): number | null => {
+    const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-cls]')
+    if (!el) return null
+    const cls = Number(el.dataset.cls)
+    return Number.isFinite(cls) ? cls : null
+  }
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (!editable || (e.pointerType === 'mouse' && e.button !== 0)) return
+    const cls = cellAt(e.clientX, e.clientY)
+    if (cls === null || liveCombos[cls] === 0) return
+    e.preventDefault()
+    // Touch input is implicitly captured by the cell it started on. Release it so
+    // moves and the grid's leave event follow the finger.
+    const target = e.target as Element
+    if (target.hasPointerCapture?.(e.pointerId)) target.releasePointerCapture(e.pointerId)
     const mode: 'on' | 'off' = value[cls]! > 0 ? 'off' : 'on'
     touched.current = new Set()
-    setDragging(mode)
+    working.current = null
+    dragMode.current = mode
     paint(cls, mode)
+  }
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (!dragMode.current) return
+    const cls = cellAt(e.clientX, e.clientY)
+    if (cls !== null) paint(cls, dragMode.current)
+  }
+
+  const endDrag = () => {
+    dragMode.current = null
+    working.current = null
   }
 
   const cells: React.ReactNode[] = []
@@ -65,14 +109,21 @@ export function RangeGrid({
       const live = liveCombos[cls]!
       const trueWeight = truth ? truth[cls]! : 0
       const dead = live === 0
+      const ringed = highlight === cls
 
       cells.push(
         <button
           key={`${row}-${col}`}
           type="button"
-          disabled={readOnly || dead}
-          onMouseDown={() => start(cls)}
-          onMouseEnter={() => dragging && paint(cls, dragging)}
+          data-cls={cls}
+          aria-disabled={readOnly || dead}
+          aria-pressed={weight > 0}
+          tabIndex={readOnly || dead ? -1 : 0}
+          // Pointer painting is handled on the grid. This only fires for keyboard
+          // activation, where detail is 0, so a tap does not toggle twice.
+          onClick={(e) => {
+            if (e.detail === 0) toggle(cls)
+          }}
           title={`${info.name} · ${comboLabel(live)}${truth ? ` · true weight ${(trueWeight * 100).toFixed(0)}%` : ''}`}
           className={`relative flex aspect-square select-none flex-col items-center justify-center border text-[9px] leading-none max-sm:text-[10px] transition-colors ${
             dead
@@ -80,7 +131,9 @@ export function RangeGrid({
               : weight > 0
                 ? 'border-amber/70 text-bone'
                 : 'border-rail-soft/70 text-bone-faint hover:border-rail'
-          } ${readOnly || dead ? 'cursor-default' : 'cursor-pointer'}`}
+          } ${readOnly || dead ? 'cursor-default' : 'cursor-pointer'} ${
+            ringed ? 'z-10 outline outline-2 -outline-offset-1 outline-bone' : ''
+          }`}
           style={{
             backgroundColor:
               weight > 0 ? `rgb(224 165 38 / ${0.16 + 0.42 * weight})` : undefined,
@@ -105,8 +158,13 @@ export function RangeGrid({
   return (
     <div
       className="grid grid-cols-13 gap-[1px]"
-      onMouseUp={() => setDragging(null)}
-      onMouseLeave={() => setDragging(null)}
+      // Without this a swipe across the grid scrolls the page instead of painting.
+      style={{ touchAction: editable ? 'none' : 'auto' }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onPointerLeave={endDrag}
       role="group"
       aria-label="Hand range grid"
     >

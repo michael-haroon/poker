@@ -26,7 +26,7 @@ function preflopNode(posGroup: PosGroup): DecisionNode {
     street: 'preflop', position: 'UTG', posGroup, inPosition: false, playersInHand: 9,
     limpers: 0, raisesBefore: 0, callersAfterRaise: 0, facingBet: bb, pot: 3, stack: 400,
     committed: 0, currentBet: bb, minRaiseTo: 4, maxRaiseTo: 400, potType: 'limped',
-    wasAggressor: false, betPreviousStreet: false, facingPreviousAggressor: false,
+    wasAggressor: false, betPreviousStreet: false, facingPreviousAggressor: false, checkedAround: false, prevStreetCheckedThrough: false,
     board: [], spr: Infinity, bb,
     legal: { canFold: true, canCheck: false, canCall: true, callAmount: bb, canBet: false, canRaise: true, minRaiseTo: 4, maxRaiseTo: 400, raiseIsAllin: false },
   }

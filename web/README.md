@@ -19,7 +19,7 @@ pnpm dev            # http://localhost:3000
 Other commands:
 
 ```bash
-pnpm test           # 311 unit tests
+pnpm test           # 326 unit tests
 pnpm build          # production build
 pnpm sim [hands]    # headless bot-vs-bot simulation, asserts archetype behaviour
 pnpm bench          # evaluator throughput, asserts 2M+ evals/sec
@@ -61,6 +61,51 @@ coming. On the flop all in, the caller sees both cards, which is why a shove can
 under-charge a draw that a smaller bet would have priced out. Answers within a
 point and a half of break-even count as borderline. Implied odds are shown as the
 amount a losing call would need to win later, not folded into the verdict.
+
+## The range builder
+
+`/build` makes range reading the whole exercise. You play hands from preflop to the
+river against one to five opponents. Every time it is your turn, you put each
+opponent who has acted since your last decision on a range, by painting or
+dragging on the grid. Once you fold, or are all in, a read opens after every
+opponent action instead, all the way to the end of the hand. Their cards stay
+hidden until the hand is over. Then everything is revealed and each read is graded
+against two things: the range they truly had at that moment, and what assuming
+nothing would have given you.
+
+**Opponents are built in three layers**, all of them feeding the one decision
+function, which is what keeps the true range exact:
+
+1. **Type.** The five archetypes: loose or tight, passive or aggressive.
+2. **Traits** (`src/bots/traits.ts`). Zero to two named tells per player, each a
+   pure transform of profile parameters:
+
+   | Trait | Tell |
+   | --- | --- |
+   | `fitOrFold` | Only bets after the flop when they hit |
+   | `raisesNearNuts` | A raise means a big hand |
+   | `stabber` | Bets whenever everyone checks to them |
+   | `trapper` | Checks big hands to check-raise |
+   | `station` | Will not fold a pair |
+   | `sizeTell` | Bets bigger with better hands |
+   | `givesUpTurn` | Bets the flop, gives up on the turn |
+   | `donker` | Leads into the raiser when they hit |
+
+   The stabber needed a public signal the bots did not have before: the
+   `checkedAround` node flag, meaning everyone before them on this street checked.
+3. **Gear shifts**, as in the trainer.
+
+**Blind or scouted.** Blind tells you nothing; a HUD tallies VPIP, PFR, c-bet, fold
+to bet, stab and check-raise over the session, along with the hands each player
+turned over. Scouted also shows the type and the tells.
+
+**Assume nothing** (`src/bots/population.ts`) is the exact Bayesian read for a
+player you know nothing about. There is one tracker per archetype, mixed by the
+pool's proportions times each type's likelihood of the line you saw. Scoring above
+it means your read of this particular player was worth making.
+
+`pnpm sim` checks that traited bots' sampled play matches their stated
+distributions in the spots each trait changes.
 
 ## How it is put together
 

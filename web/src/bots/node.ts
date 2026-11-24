@@ -42,6 +42,13 @@ export interface DecisionNode {
   betPreviousStreet: boolean
   /** True when someone else took the betting lead on a previous street. */
   facingPreviousAggressor: boolean
+  /**
+   * Postflop: at least one player has acted before this seat on this street and
+   * every one of them checked. The spot a stabber bets into.
+   */
+  checkedAround: boolean
+  /** Postflop: nobody bet the previous postflop street (the flop for a turn decision). */
+  prevStreetCheckedThrough: boolean
   board: readonly Card[]
   spr: number
   bb: number
@@ -112,6 +119,21 @@ export function buildNode(state: HandState, seatIndex?: number): DecisionNode {
   }
 
   const wasAggressor = lastAggressorPrevious === seat
+
+  // Checked to: everyone who has acted on this street so far checked.
+  let checkedAround = false
+  let prevStreetCheckedThrough = false
+  if (state.street !== 'preflop') {
+    const thisStreet = state.history.filter((h) => h.street === state.street)
+    checkedAround = thisStreet.length > 0 && thisStreet.every((h) => h.action.type === 'check')
+    if (previousStreet && previousStreet !== 'preflop') {
+      prevStreetCheckedThrough = !state.history.some(
+        (h) =>
+          h.street === previousStreet &&
+          (h.action.type === 'bet' || h.action.type === 'raise' || h.action.type === 'allin'),
+      )
+    }
+  }
   const facingPreviousAggressor = lastAggressorPrevious !== null && lastAggressorPrevious !== seat
 
   return {
@@ -134,6 +156,8 @@ export function buildNode(state: HandState, seatIndex?: number): DecisionNode {
     wasAggressor,
     betPreviousStreet,
     facingPreviousAggressor,
+    checkedAround,
+    prevStreetCheckedThrough,
     board: state.board,
     spr: state.pot > 0 ? s.stack / state.pot : Infinity,
     bb: state.config.bb,
